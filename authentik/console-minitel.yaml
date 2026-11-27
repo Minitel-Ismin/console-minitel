@@ -1,0 +1,81 @@
+# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+# Blueprint Authentik (2026.8+) : compte de service, rôle à privilèges minimaux
+# et jeton API pour la Console MINITEL.
+#
+# Déploiement côté Sakura (dépôt Nix_OS_Serv_Config) :
+# 1. Placer ce fichier dans roles/core/authentik/blueprints/console-minitel.yaml
+# 2. Ajouter MINITEL_CONSOLE_TOKEN=<jeton-aléatoire-long> dans secrets/sakura.yaml (authentik/env)
+# 3. Appliquer le blueprint : ak apply_blueprint minitel/console-minitel.yaml
+version: 1
+metadata:
+  name: MINITEL - Console d'administration (compte de service et rôle)
+  labels:
+    blueprints.goauthentik.io/instantiate: "true"
+
+entries:
+  # 1. Rôle RBAC aux permissions strictement nécessaires (aucun droit super-utilisateur)
+  - model: authentik_rbac.role
+    id: console-minitel-role
+    state: present
+    identifiers:
+      name: console-minitel
+    attrs:
+      permissions:
+        # Lecture et modification des comptes (jamais delete_user)
+        - authentik_core.view_user
+        - authentik_core.change_user
+        - authentik_core.reset_user_password
+        - authentik_core.add_token
+        # Lecture des groupes et ajout/retrait de membres
+        - authentik_core.view_group
+        - authentik_core.change_group
+        - authentik_core.add_user_to_group
+        - authentik_core.remove_user_from_group
+        # Lecture seule des applications, liaisons de politiques et flux d'invitation
+        - authentik_core.view_application
+        - authentik_policies.view_policybinding
+        - authentik_flows.view_flow
+        # Lecture d'étape e-mail pour l'envoi de liens de réinitialisation
+        - authentik_stages_email.view_emailstage
+        # Gestion complète des invitations
+        - authentik_stages_invitation.view_invitation
+        - authentik_stages_invitation.add_invitation
+        - authentik_stages_invitation.delete_invitation
+
+  # 2. Groupe technique portant le rôle (non super-utilisateur, masqué dans la console)
+  - model: authentik_core.group
+    id: console-minitel-group
+    state: present
+    identifiers:
+      name: console-minitel-service
+    attrs:
+      is_superuser: false
+      roles:
+        - !KeyOf console-minitel-role
+
+  # 3. Compte de service dédié (type service_account, exclu de la liste des élèves)
+  - model: authentik_core.user
+    id: console-minitel-user
+    state: present
+    identifiers:
+      username: console-minitel
+    attrs:
+      name: Console MINITEL (compte de service)
+      type: service_account
+      path: users/service-accounts
+      is_active: true
+      groups:
+        - !KeyOf console-minitel-group
+
+  # 4. Jeton API lu depuis l'environnement d'Authentik (!Env MINITEL_CONSOLE_TOKEN)
+  - model: authentik_core.token
+    id: console-minitel-token
+    state: present
+    identifiers:
+      identifier: console-minitel-api
+    attrs:
+      intent: api
+      expiring: false
+      user: !KeyOf console-minitel-user
+      key: !Env MINITEL_CONSOLE_TOKEN
+      description: Jeton API REST v3 de la Console MINITEL

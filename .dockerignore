@@ -1,0 +1,12 @@
+node_modules
+build
+.svelte-kit
+.git
+.env
+.env.*
+data
+tests
+docs
+authentik
+*.md
+.DS_Store
