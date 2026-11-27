@@ -26,28 +26,28 @@ describe('réglages des applications', () => {
 	it('réserve Console et Coolify aux super-administrateurs', () => {
 		expect(canActorManageApplication(admin, jellyfin)).toBe(true);
 		expect(canActorManageApplication(admin, consoleApp)).toBe(false);
-		expect(canActorManageApplication(admin, { slug: 'coolify', name: 'Coolify' })).toBe(false);
+		expect(canActorManageApplication(admin, { slug: 'coolify' })).toBe(false);
 		expect(canActorManageApplication(superadmin, consoleApp)).toBe(true);
 	});
 
 	it('laisse un admin lier un groupe d’asso, pas admins-infra', () => {
 		expect(() => assertCanChangeAppGroupBinding(admin, jellyfin, bda, 'add', {}, config)).not.toThrow();
 		expect(() =>
-			assertCanChangeAppGroupBinding(admin, jellyfin, { name: 'admins-infra' }, 'add', {}, config)
+			assertCanChangeAppGroupBinding(admin, jellyfin, { name: 'admins-infra', is_superuser: false }, 'add', {}, config)
 		).toThrow(PolicyError);
 		expect(() =>
-			assertCanChangeAppGroupBinding(superadmin, jellyfin, { name: 'admins-infra' }, 'add', {}, config)
+			assertCanChangeAppGroupBinding(superadmin, jellyfin, { name: 'admins-infra', is_superuser: false }, 'add', {}, config)
 		).not.toThrow();
 	});
 
 	it('refuse les groupes internes Authentik', () => {
 		expect(() =>
-			assertCanChangeAppGroupBinding(superadmin, jellyfin, { name: 'authentik Admins' }, 'add', {}, config)
+			assertCanChangeAppGroupBinding(superadmin, jellyfin, { name: 'authentik Admins', is_superuser: false }, 'add', {}, config)
 		).toThrow(PolicyError);
 	});
 
 	it('empêche de se couper l’accès à la console', () => {
-		const minitel = { name: 'MINITEL' };
+		const minitel = { name: 'MINITEL', is_superuser: false };
 		for (const [change, next] of [
 			['remove', {}],
 			['update', { enabled: false }],
