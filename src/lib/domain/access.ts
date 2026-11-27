@@ -311,6 +311,22 @@ export function computeApplicationSummaries(
 			})
 			.filter((g) => !isInternalAuthentikGroup(g.name));
 
+		const groupBindings = rawBindings
+			.filter((b) => Boolean(b.group || b.group_obj))
+			.map((b) => {
+				const groupPk = b.group ?? b.group_obj?.pk ?? '';
+				return {
+					pk: b.pk,
+					groupPk,
+					name: b.group_obj?.name ?? groupsByPk?.get(groupPk)?.name ?? groupPk,
+					negate: Boolean(b.negate),
+					enabled: b.enabled !== false,
+					order: b.order ?? 0
+				};
+			})
+			.filter((g) => !isInternalAuthentikGroup(g.name))
+			.sort((a, b) => a.order - b.order);
+
 		const hasCustomPolicies = enabledBindings.some(
 			(b) => Boolean(b.policy) && !b.group && !b.group_obj && b.user == null
 		);
@@ -320,6 +336,7 @@ export function computeApplicationSummaries(
 
 		summaries.push({
 			app,
+			groupBindings,
 			boundGroups,
 			hasCustomPolicies,
 			unrestricted,

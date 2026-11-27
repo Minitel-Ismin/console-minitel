@@ -64,3 +64,47 @@ export function parsePositiveIntId(raw: string): number | null {
 	const n = Number(raw);
 	return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
+
+const optionalUrl = z
+	.string()
+	.trim()
+	.max(500)
+	.refine((v) => v === '' || /^https?:\/\//i.test(v), 'L’adresse doit commencer par https:// (ou laisser vide).');
+
+export const applicationPatchSchema = z
+	.object({
+		name: z.string().trim().min(1, 'Le nom ne peut pas être vide.').max(120).optional(),
+		group: z.string().trim().max(60).optional(),
+		meta_launch_url: optionalUrl.optional(),
+		meta_description: z.string().trim().max(500).optional(),
+		meta_publisher: z.string().trim().max(120).optional(),
+		open_in_new_tab: z.boolean().optional(),
+		meta_hide: z.boolean().optional(),
+		policy_engine_mode: z.enum(['any', 'all']).optional()
+	})
+	.strict()
+	.refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification fournie.' });
+
+export const appBindingCreateSchema = z.object({
+	groupPk: z.string().trim().min(1, 'Choisissez un groupe.').max(64),
+	negate: z.boolean().default(false),
+	enabled: z.boolean().default(true),
+	order: z.number().int().min(0).max(10000).optional()
+});
+
+export const appBindingPatchSchema = z
+	.object({
+		negate: z.boolean().optional(),
+		enabled: z.boolean().optional(),
+		order: z.number().int().min(0).max(10000).optional()
+	})
+	.strict()
+	.refine((v) => Object.keys(v).length > 0, { message: 'Aucune modification fournie.' });
+
+export function isValidAppSlug(raw: string): boolean {
+	return /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(raw);
+}
+
+export function isValidBindingPk(raw: string): boolean {
+	return /^[0-9a-f-]{32,36}$/i.test(raw);
+}

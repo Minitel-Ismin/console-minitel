@@ -7,12 +7,21 @@ import {
 	type ExpirationPreset
 } from '$lib/domain/invitations';
 import { deriveInvitationCategories } from '$lib/domain/access';
-import type { AuthActor, AuthentikInvitation, AuthentikUser } from '$lib/types';
+import type {
+	ApplicationSettingsInput,
+	AuthActor,
+	AuthentikApplication,
+	AuthentikInvitation,
+	AuthentikPolicyBinding,
+	AuthentikUser
+} from '$lib/types';
 import { recordAudit } from './audit';
 import { getAuthentikClient, type AuthentikClient } from './authentik';
 import { getConfig, type AppConfig } from './config';
 import {
 	PolicyError,
+	assertCanChangeAppGroupBinding,
+	assertCanManageApplication,
 	assertCanManageUser,
 	assertCanModifyGroupMembership,
 	assertCanToggleUserActive
@@ -547,4 +556,158 @@ export async function cleanupExpiredInvitations(
 		});
 		throw err;
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Applications : réglages d'affichage et groupes autorisés
+// ---------------------------------------------------------------------------
+
+/** Exécute une action sur une application en journalisant refus, succès et erreurs. */
+async function auditedAppAction<T>(
+	actor: AuthActor,
+	app: AuthentikApplication,
+	action: string,
+	details: Record<string, unknown>,
+	check: () => void,
+	run: () => Promise<T>
+): Promise<T> {
+	const base = {
+		actor,
+		action,
+		targetType: 'application',
+		targetId: app.slug,
+		targetLabel: app.name,
+		details
+	};
+	try {
+		check();
+	} catch (err) {
+		recordAudit({
+			...base,
+			result: 'denied',
+			errorMessage: err instanceof Error ? err.message : 'Accès refusé'
+		});
+		throw err;
+	}
+	try {
+		const result = await run();
+		recordAudit({ ...base, result: 'ok' });
+		return result;
+	} catch (err) {
+		recordAudit({
+			...base,
+			result: 'error',
+			errorMessage: err instanceof Error ? err.message : 'Erreur Authentik'
+		});
+		throw err;
+	}
+}
+
+export async function updateApplicationSettings(
+	actor: AuthActor,
+	slug: string,
+	input: ApplicationSettingsInput,
+	ctx?: ServiceContext
+): Promise<AuthentikApplication> {
+	const { client } = resolveCtx(ctx);
+	const app = await client.getApplication(slug);
+	const changes: Record<string, { from: unknown; to: unknown }> = {};
+	for (const [key, value] of Object.entries(input)) {
+		const before = (app as unknown as Record<string, unknown>)[key];
+		if ((before ?? '') !== value) changes[key] = { from: before ?? null, to: value };
+	}
+	return auditedAppAction(
+		actor,
+		app,
+		'application.update',
+		{ changes },
+		() => assertCanManageApplication(actor, app),
+		() => client.updateApplication(slug, input)
+	);
+}
+
+async function loadBindingForApp(
+	client: AuthentikClient,
+	app: AuthentikApplication,
+	bindingPk: string
+): Promise<AuthentikPolicyBinding> {
+	const binding = await client.getPolicyBinding(bindingPk);
+	if (binding.target !== app.pk || !(binding.group || binding.group_obj)) {
+		throw new PolicyError('Cette liaison ne correspond pas à un groupe de cette application.', 404);
+	}
+	return binding;
+}
+
+export async function addApplicationGroupBinding(
+	actor: AuthActor,
+	slug: string,
+	input: { groupPk: string; negate: boolean; enabled: boolean; order?: number },
+	ctx?: ServiceContext
+): Promise<AuthentikPolicyBinding> {
+	const { client, config } = resolveCtx(ctx);
+	const [app, group] = await Promise.all([client.getApplication(slug), client.getGroup(input.groupPk)]);
+	const existing = await client.listPolicyBindingsForTarget(app.pk, true);
+	const order =
+		input.order ?? existing.reduce((max, b) => Math.max(max, b.order ?? 0), 0) + 10;
+	return auditedAppAction(
+		actor,
+		app,
+		'application.bind_group',
+		{ groupPk: group.pk, groupName: group.name, negate: input.negate, enabled: input.enabled, order },
+		() => {
+			assertCanChangeAppGroupBinding(actor, app, group, 'add', input, config);
+			if (existing.some((b) => (b.group ?? b.group_obj?.pk) === group.pk)) {
+				throw new PolicyError(`Le groupe « ${group.name} » est déjà lié à cette application.`, 409);
+			}
+		},
+		() =>
+			client.createGroupBinding({
+				target: app.pk,
+				group: group.pk,
+				order,
+				negate: input.negate,
+				enabled: input.enabled
+			})
+	);
+}
+
+export async function updateApplicationGroupBinding(
+	actor: AuthActor,
+	slug: string,
+	bindingPk: string,
+	patch: { negate?: boolean; enabled?: boolean; order?: number },
+	ctx?: ServiceContext
+): Promise<AuthentikPolicyBinding> {
+	const { client, config } = resolveCtx(ctx);
+	const app = await client.getApplication(slug);
+	const binding = await loadBindingForApp(client, app, bindingPk);
+	const group = await client.getGroup(binding.group ?? binding.group_obj!.pk);
+	return auditedAppAction(
+		actor,
+		app,
+		'application.update_binding',
+		{ groupName: group.name, patch },
+		() => assertCanChangeAppGroupBinding(actor, app, group, 'update', patch, config),
+		() => client.updatePolicyBinding(binding.pk, patch)
+	);
+}
+
+export async function removeApplicationGroupBinding(
+	actor: AuthActor,
+	slug: string,
+	bindingPk: string,
+	ctx?: ServiceContext
+): Promise<void> {
+	const { client, config } = resolveCtx(ctx);
+	const app = await client.getApplication(slug);
+	const binding = await loadBindingForApp(client, app, bindingPk);
+	const group = await client.getGroup(binding.group ?? binding.group_obj!.pk);
+	await auditedAppAction(
+		actor,
+		app,
+		'application.unbind_group',
+		{ groupName: group.name },
+		() => assertCanChangeAppGroupBinding(actor, app, group, 'remove', {}, config),
+		() => client.deletePolicyBinding(binding.pk)
+	);
 }

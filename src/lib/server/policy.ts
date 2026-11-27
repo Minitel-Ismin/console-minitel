@@ -1,4 +1,4 @@
-import type { AuthActor, AuthentikGroup, AuthentikUser } from '$lib/types';
+import type { AuthActor, AuthentikApplication, AuthentikGroup, AuthentikUser } from '$lib/types';
 import { isInternalAuthentikGroup, isUserSuperuser } from '$lib/domain/access';
 import type { AppConfig } from './config';
 
@@ -134,4 +134,74 @@ export function canActorManageGroup(
 	if (isInternalAuthentikGroup(group.name)) return false;
 	if (isRestrictedAdminGroup(group, config) && !isSuperadmin(actor)) return false;
 	return true;
+}
+
+/** Applications dont seuls les super-administrateurs règlent l'accès et l'affichage. */
+export const PROTECTED_APP_SLUGS = ['console', 'coolify'] as const;
+
+export function isProtectedApplication(app: Pick<AuthentikApplication, 'slug'>): boolean {
+	return (PROTECTED_APP_SLUGS as readonly string[]).includes(app.slug);
+}
+
+export function canActorManageApplication(
+	actor: AuthActor,
+	app: Pick<AuthentikApplication, 'slug'>
+): boolean {
+	return isSuperadmin(actor) || !isProtectedApplication(app);
+}
+
+/**
+ * Règle : réglages d'affichage et liaisons d'une application.
+ * - Console et Coolify : super-administrateurs uniquement.
+ */
+export function assertCanManageApplication(
+	actor: AuthActor,
+	app: Pick<AuthentikApplication, 'slug' | 'name'>
+): void {
+	if (!canActorManageApplication(actor, app)) {
+		throw new PolicyError(
+			`Action refusée : seul un super-administrateur peut régler l'application « ${app.name} ».`,
+			403
+		);
+	}
+}
+
+/**
+ * Règle : ajouter, modifier ou retirer la liaison d'un groupe à une application.
+ * - Groupes internes Authentik interdits.
+ * - admins-infra, admins-jeux et groupes super-utilisateur : super-administrateurs uniquement.
+ * - Anti-verrouillage : la liaison de MINITEL ou d'admins-infra à la console ne peut
+ *   être ni retirée, ni désactivée, ni inversée.
+ */
+export function assertCanChangeAppGroupBinding(
+	actor: AuthActor,
+	app: Pick<AuthentikApplication, 'slug' | 'name'>,
+	group: Pick<AuthentikGroup, 'name' | 'is_superuser'>,
+	change: 'add' | 'update' | 'remove',
+	next: { enabled?: boolean; negate?: boolean },
+	config: PolicyConfig
+): void {
+	assertCanManageApplication(actor, app);
+	if (isInternalAuthentikGroup(group.name)) {
+		throw new PolicyError(
+			`Action refusée : le groupe interne Authentik « ${group.name} » ne peut pas être lié depuis la console.`,
+			403
+		);
+	}
+	if (isRestrictedAdminGroup(group, config) && !isSuperadmin(actor)) {
+		throw new PolicyError(
+			`Action refusée : seul un super-administrateur peut lier le groupe « ${group.name} ».`,
+			403
+		);
+	}
+	const lockout =
+		app.slug === 'console' &&
+		(group.name === config.adminGroup || group.name === config.superadminGroup) &&
+		(change === 'remove' || next.enabled === false || next.negate === true);
+	if (lockout) {
+		throw new PolicyError(
+			`Action refusée : retirer « ${group.name} » de la console couperait l'accès des administrateurs.`,
+			403
+		);
+	}
 }

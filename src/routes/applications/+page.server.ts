@@ -1,9 +1,10 @@
 import type { PageServerLoad } from './$types';
-import { computeApplicationSummaries } from '$lib/domain/access';
+import { computeApplicationSummaries, isInternalAuthentikGroup } from '$lib/domain/access';
 import { getAuthentikClient } from '$lib/server/authentik';
 import { getConfig } from '$lib/server/config';
+import { canActorManageApplication, canActorManageGroup } from '$lib/server/policy';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
 	const config = getConfig();
 	const client = getAuthentikClient();
 
@@ -22,9 +23,16 @@ export const load: PageServerLoad = async () => {
 		users,
 		groupsByPk,
 		config.superadminGroup
-	);
+	).map((s) => ({ ...s, canManage: canActorManageApplication(locals.actor!, s.app) }));
 
-	return {
-		summaries
-	};
+	const bindableGroups = groups
+		.filter((g) => !isInternalAuthentikGroup(g.name) && g.name !== 'console-minitel-service')
+		.map((g) => ({ pk: g.pk, name: g.name, allowed: canActorManageGroup(locals.actor!, g, config) }))
+		.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+
+	const sections = [
+		...new Set(applications.map((a) => a.group?.trim()).filter((g): g is string => Boolean(g)))
+	].sort((a, b) => a.localeCompare(b, 'fr'));
+
+	return { summaries, bindableGroups, sections };
 };

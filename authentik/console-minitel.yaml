@@ -31,9 +31,16 @@ entries:
         - authentik_core.change_group
         - authentik_core.add_user_to_group
         - authentik_core.remove_user_from_group
-        # Lecture seule des applications, liaisons de politiques et flux d'invitation
+        # Applications : lecture, réglages d'affichage et groupes autorisés
+        # (liaisons de groupes). Fournisseurs en lecture pour retrouver les
+        # applications masquées du portail.
         - authentik_core.view_application
+        - authentik_core.change_application
+        - authentik_core.view_provider
         - authentik_policies.view_policybinding
+        - authentik_policies.add_policybinding
+        - authentik_policies.change_policybinding
+        - authentik_policies.delete_policybinding
         - authentik_flows.view_flow
         # Lecture d'étape e-mail pour l'envoi de liens de réinitialisation
         - authentik_stages_email.view_emailstage

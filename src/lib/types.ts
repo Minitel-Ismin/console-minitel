@@ -73,6 +73,27 @@ export interface AuthentikApplication {
 	meta_publisher?: string | null;
 	policy_engine_mode?: 'all' | 'any';
 	group?: string | null;
+	meta_hide?: boolean;
+	meta_icon?: string | null;
+}
+
+/** Champs d'affichage et de comportement modifiables depuis la console. */
+export interface ApplicationSettingsInput {
+	name?: string;
+	group?: string;
+	meta_launch_url?: string;
+	meta_description?: string;
+	meta_publisher?: string;
+	open_in_new_tab?: boolean;
+	meta_hide?: boolean;
+	policy_engine_mode?: 'all' | 'any';
+}
+
+export interface AuthentikProviderSummary {
+	pk: number;
+	name: string;
+	assigned_application_slug?: string | null;
+	assigned_backchannel_application_slug?: string | null;
 }
 
 export interface AuthentikPolicyBinding {
@@ -169,8 +190,18 @@ export interface EffectiveAppAccess {
 	hasCustomPolicies: boolean;
 }
 
+export interface ApplicationGroupBinding {
+	pk: string; // identifiant de la liaison
+	groupPk: string;
+	name: string;
+	negate: boolean;
+	enabled: boolean;
+	order: number;
+}
+
 export interface ApplicationAccessSummary {
 	app: AuthentikApplication;
+	groupBindings: ApplicationGroupBinding[];
 	boundGroups: Array<{
 		pk: string;
 		name: string;

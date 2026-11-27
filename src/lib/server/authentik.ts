@@ -6,7 +6,9 @@ import type {
 	AuthentikInvitation,
 	AuthentikPaginatedResponse,
 	AuthentikPolicyBinding,
+	AuthentikProviderSummary,
 	AuthentikUser,
+	ApplicationSettingsInput,
 	AuthentikUserAttributes
 } from '$lib/types';
 import { INVITATION_FLOW_PREFIX } from '$lib/types';
@@ -256,8 +258,85 @@ export class AuthentikClient {
 			const cached = this.getCached<AuthentikApplication[]>(key);
 			if (cached) return cached;
 		}
-		const apps = await this.fetchAllPages<AuthentikApplication>('/core/applications/');
+		// L'API ne liste que les applications que le compte appelant a le droit
+		// d'ouvrir, et jamais celles masquées du portail (sauf pour un
+		// super-utilisateur, ce que le compte de service n'est pas). On complète
+		// donc avec les applications rattachées à un fournisseur, lues une à une
+		// (lecture autorisée par la permission view_application).
+		const visible = await this.fetchAllPages<AuthentikApplication>('/core/applications/');
+		const known = new Set(visible.map((a) => a.slug));
+		let extraSlugs: string[] = [];
+		try {
+			const providers = await this.fetchAllPages<AuthentikProviderSummary>('/providers/all/');
+			extraSlugs = [
+				...new Set(
+					providers
+						.flatMap((p) => [p.assigned_application_slug, p.assigned_backchannel_application_slug])
+						.filter((slug): slug is string => Boolean(slug) && !known.has(slug as string))
+				)
+			];
+		} catch {
+			extraSlugs = [];
+		}
+		const extras = await Promise.all(
+			extraSlugs.map((slug) => this.getApplication(slug).catch(() => null))
+		);
+		const apps = [...visible, ...extras.filter((a): a is AuthentikApplication => a !== null)];
 		return this.setCached(key, apps);
+	}
+
+	async getApplication(slug: string): Promise<AuthentikApplication> {
+		return this.request<AuthentikApplication>(`/core/applications/${encodeURIComponent(slug)}/`);
+	}
+
+	async updateApplication(
+		slug: string,
+		patch: ApplicationSettingsInput
+	): Promise<AuthentikApplication> {
+		const updated = await this.request<AuthentikApplication>(
+			`/core/applications/${encodeURIComponent(slug)}/`,
+			{ method: 'PATCH', body: JSON.stringify(patch) }
+		);
+		this.invalidateCache('apps');
+		return updated;
+	}
+
+	async getPolicyBinding(pk: string): Promise<AuthentikPolicyBinding> {
+		return this.request<AuthentikPolicyBinding>(`/policies/bindings/${encodeURIComponent(pk)}/`);
+	}
+
+	async createGroupBinding(input: {
+		target: string;
+		group: string;
+		order: number;
+		negate: boolean;
+		enabled: boolean;
+	}): Promise<AuthentikPolicyBinding> {
+		const created = await this.request<AuthentikPolicyBinding>('/policies/bindings/', {
+			method: 'POST',
+			body: JSON.stringify({ ...input, timeout: 30, failure_result: false })
+		});
+		this.invalidateCache('apps');
+		return created;
+	}
+
+	async updatePolicyBinding(
+		pk: string,
+		patch: { order?: number; negate?: boolean; enabled?: boolean }
+	): Promise<AuthentikPolicyBinding> {
+		const updated = await this.request<AuthentikPolicyBinding>(
+			`/policies/bindings/${encodeURIComponent(pk)}/`,
+			{ method: 'PATCH', body: JSON.stringify(patch) }
+		);
+		this.invalidateCache('apps');
+		return updated;
+	}
+
+	async deletePolicyBinding(pk: string): Promise<void> {
+		await this.request<void>(`/policies/bindings/${encodeURIComponent(pk)}/`, {
+			method: 'DELETE'
+		});
+		this.invalidateCache('apps');
 	}
 
 	async listPolicyBindingsForTarget(
