@@ -31,6 +31,12 @@ entries:
         - authentik_core.change_group
         - authentik_core.add_user_to_group
         - authentik_core.remove_user_from_group
+        # Ajouter un membre à admins-infra (groupe super-utilisateur) : exigé par
+        # authentik depuis 2026.8.2 (GHSA-h6c5-mpvq-j4jc) ; le retrait ne demande
+        # que remove_user_from_group. La console ne le
+        # permet qu'aux super-admins (src/lib/server/policy.ts) ; un jeton
+        # volé permettrait en revanche de se faire super-utilisateur.
+        - authentik_core.enable_group_superuser
         # Applications : lecture, réglages d'affichage et groupes autorisés
         # (liaisons de groupes). Fournisseurs en lecture pour retrouver les
         # applications masquées du portail.
