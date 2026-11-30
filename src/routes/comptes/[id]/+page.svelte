@@ -70,9 +70,18 @@
 		}
 	}
 
-	async function toggleGroup(groupPk: string, groupName: string, currentlyMember: boolean) {
+	async function toggleGroup(
+		groupPk: string,
+		groupName: string,
+		currentlyMember: boolean,
+		input?: HTMLInputElement
+	) {
 		if (!data.canEdit) return;
 		busyGroupPk = groupPk;
+		// La case change d'état dès le clic : on la remet à l'état réel si
+		// Authentik refuse, sinon elle reste cochée sans que le compte soit
+		// membre (bug du 30/11/2026 sur admins-infra).
+		let ok = false;
 		try {
 			const res = await fetch(`/api/groups/${encodeURIComponent(groupPk)}/members`, {
 				method: currentlyMember ? 'DELETE' : 'POST',
@@ -92,10 +101,12 @@
 				kind: 'success',
 				title: currentlyMember ? `Retiré de ${groupName}` : `Ajouté à ${groupName}`
 			});
+			ok = true;
 			await invalidateAll();
 		} catch {
 			toasts.push({ kind: 'error', title: 'Erreur réseau lors de la mise à jour du groupe' });
 		} finally {
+			if (!ok && input) input.checked = currentlyMember;
 			busyGroupPk = null;
 		}
 	}
@@ -365,7 +376,7 @@
 											type="checkbox"
 											checked={g.isMember}
 											disabled={!data.canEdit || g.selfLocked || busyGroupPk === g.pk}
-											onchange={() => toggleGroup(g.pk, g.name, g.isMember)}
+											onchange={(e) => toggleGroup(g.pk, g.name, g.isMember, e.currentTarget)}
 											class="accent-[#69ff0a]"
 										/>
 										<span class="font-mono text-sm text-[#e7ebe4]">{g.name}</span>
@@ -403,7 +414,7 @@
 											type="checkbox"
 											checked={g.isMember}
 											disabled={!data.canEdit || g.selfLocked || busyGroupPk === g.pk}
-											onchange={() => toggleGroup(g.pk, g.name, g.isMember)}
+											onchange={(e) => toggleGroup(g.pk, g.name, g.isMember, e.currentTarget)}
 											class="shrink-0 accent-[#69ff0a]"
 										/>
 										<span class="truncate font-mono text-xs text-[#e7ebe4]">{g.name}</span>
@@ -440,7 +451,7 @@
 											type="checkbox"
 											checked={g.isMember}
 											disabled={!data.canEdit || g.selfLocked || busyGroupPk === g.pk}
-											onchange={() => toggleGroup(g.pk, g.name, g.isMember)}
+											onchange={(e) => toggleGroup(g.pk, g.name, g.isMember, e.currentTarget)}
 											class="accent-[#ff6b5e]"
 										/>
 										<span class="font-mono text-sm text-[#e7ebe4]">{g.name}</span>
@@ -470,7 +481,7 @@
 										type="checkbox"
 										checked={g.isMember}
 										disabled={!data.canEdit || busyGroupPk === g.pk}
-										onchange={() => toggleGroup(g.pk, g.name, g.isMember)}
+										onchange={(e) => toggleGroup(g.pk, g.name, g.isMember, e.currentTarget)}
 										class="accent-[#69ff0a]"
 									/>
 									<span class="truncate font-mono text-xs text-[#e7ebe4]">{g.name}</span>

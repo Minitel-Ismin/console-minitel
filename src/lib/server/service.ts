@@ -16,7 +16,7 @@ import type {
 	AuthentikUser
 } from '$lib/types';
 import { recordAudit } from './audit';
-import { getAuthentikClient, type AuthentikClient } from './authentik';
+import { AuthentikApiError, getAuthentikClient, type AuthentikClient } from './authentik';
 import { getConfig, type AppConfig } from './config';
 import {
 	PolicyError,
@@ -268,6 +268,16 @@ export async function modifyGroupMembership(
 			result: 'error',
 			errorMessage: err instanceof Error ? err.message : 'Erreur Authentik'
 		});
+		if (err instanceof AuthentikApiError && err.status === 403 && group.is_superuser) {
+			// Depuis authentik 2026.8.2, ajouter un membre à un groupe
+			// super-utilisateur exige la permission « Enable superuser status »
+			// (authentik_core.enable_group_superuser) sur le compte de service.
+			throw new AuthentikApiError(
+				`Authentik refuse : le compte de service de la console n'a pas la permission de donner les droits super-utilisateur (groupe « ${group.name} »). Vérifier le rôle console-minitel (enable_group_superuser).`,
+				403,
+				err.body
+			);
+		}
 		throw err;
 	}
 }
