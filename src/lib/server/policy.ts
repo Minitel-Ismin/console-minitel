@@ -18,6 +18,13 @@ export function isSuperadmin(actor: AuthActor): boolean {
 	return actor.role === 'superadmin';
 }
 
+/**
+ * Groupes privilégiés hors des groupes d'administration configurés : seuls
+ * les super-administrateurs les gèrent (audit 2026-12, E-16). admin-torrent
+ * ouvre qBittorrent et les *arr.
+ */
+export const RESTRICTED_EXTRA_GROUPS = ['admin-torrent'] as const;
+
 export function isRestrictedAdminGroup(
 	group: Pick<AuthentikGroup, 'name' | 'is_superuser'>,
 	config: PolicyConfig
@@ -25,7 +32,8 @@ export function isRestrictedAdminGroup(
 	return (
 		Boolean(group.is_superuser) ||
 		group.name === config.superadminGroup ||
-		group.name === config.gamesAdminGroup
+		group.name === config.gamesAdminGroup ||
+		(RESTRICTED_EXTRA_GROUPS as readonly string[]).includes(group.name)
 	);
 }
 
@@ -139,8 +147,32 @@ export function canActorManageGroup(
 /** Applications dont seuls les super-administrateurs règlent l'accès et l'affichage. */
 export const PROTECTED_APP_SLUGS = ['console', 'coolify'] as const;
 
+/**
+ * Liste BLANCHE des applications qu'un admin MINITEL (non super-admin) peut
+ * régler : les services destinés aux élèves et aux assos. Tout le reste
+ * (Pelican = root sur Isadora, IA, ComfyUI, téléchargements, Coolify,
+ * Console, LDAP…) est réservé aux super-administrateurs (audit 2026-12,
+ * E-16 : l'ancienne liste noire laissait lier MINITEL à Pelican ou à l'IA).
+ */
+export const ADMIN_MANAGEABLE_APP_SLUGS = [
+	'nextcloud',
+	'immich',
+	'jellyfin',
+	'hedgedoc',
+	'wiki',
+	'inventaire',
+	'retro',
+	'pixelwar',
+	'bibliotheque',
+	'it-tools',
+	'scribble',
+	'stirling-pdf',
+	'seerr',
+	'shlink'
+] as const;
+
 export function isProtectedApplication(app: Pick<AuthentikApplication, 'slug'>): boolean {
-	return (PROTECTED_APP_SLUGS as readonly string[]).includes(app.slug);
+	return !(ADMIN_MANAGEABLE_APP_SLUGS as readonly string[]).includes(app.slug);
 }
 
 export function canActorManageApplication(
@@ -148,6 +180,64 @@ export function canActorManageApplication(
 	app: Pick<AuthentikApplication, 'slug'>
 ): boolean {
 	return isSuperadmin(actor) || !isProtectedApplication(app);
+}
+
+/** Adresse de lancement : https://<nom>.minitel.dev seulement (pas de javascript:, pas d'hôte tiers). */
+export function assertSafeLaunchUrl(url: string | null | undefined): void {
+	if (url === undefined || url === null || url === '') return;
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new PolicyError('Adresse de lancement invalide.', 400);
+	}
+	const host = parsed.hostname.toLowerCase();
+	if (parsed.protocol !== 'https:' || !(host === 'minitel.dev' || host.endsWith('.minitel.dev'))) {
+		throw new PolicyError('Adresse de lancement refusée : https://…minitel.dev uniquement.', 400);
+	}
+}
+
+/**
+ * Récupération de compte (audit 2026-12, E-16) : jamais sur un compte privilégié
+ * ou de service pour un non super-admin, et par e-mail seulement (pas de lien
+ * à copier, valable 24 h, qui donnerait la main sur le compte).
+ */
+export function assertCanTriggerRecovery(
+	actor: AuthActor,
+	target: AuthentikUser,
+	config: PolicyConfig
+): void {
+	assertCanManageUser(actor, target, config);
+	if (isSuperadmin(actor)) return;
+	const groups = (target.groups_obj ?? []).map((g) => g.name);
+	const privileged =
+		groups.some((name) => isRestrictedAdminGroup({ name, is_superuser: false }, config)) ||
+		groups.includes(config.adminGroup);
+	const service = target.type !== undefined && target.type !== 'internal';
+	if (privileged || service) {
+		throw new PolicyError(
+			'Action refusée : seul un super-administrateur peut lancer la récupération de ce compte (compte privilégié ou de service).',
+			403
+		);
+	}
+}
+
+/** Invitations créées par un non super-admin : usage unique, 7 jours au plus. */
+export function assertCanCreateInvitation(
+	actor: AuthActor,
+	input: { singleUse: boolean; preset: string; expiresIso: string }
+): void {
+	if (isSuperadmin(actor)) return;
+	if (!input.singleUse) {
+		throw new PolicyError(
+			'Action refusée : seul un super-administrateur peut créer une invitation à usages multiples.',
+			403
+		);
+	}
+	const max = Date.now() + 7 * 24 * 3600 * 1000 + 60_000;
+	if (new Date(input.expiresIso).getTime() > max) {
+		throw new PolicyError('Action refusée : une invitation expire au plus tard 7 jours après sa création.', 403);
+	}
 }
 
 /**
@@ -179,7 +269,8 @@ export function assertCanChangeAppGroupBinding(
 	group: Pick<AuthentikGroup, 'name' | 'is_superuser'>,
 	change: 'add' | 'update' | 'remove',
 	next: { enabled?: boolean; negate?: boolean },
-	config: PolicyConfig
+	config: PolicyConfig,
+	remainingBindings?: number
 ): void {
 	assertCanManageApplication(actor, app);
 	if (isInternalAuthentikGroup(group.name)) {
@@ -191,6 +282,23 @@ export function assertCanChangeAppGroupBinding(
 	if (isRestrictedAdminGroup(group, config) && !isSuperadmin(actor)) {
 		throw new PolicyError(
 			`Action refusée : seul un super-administrateur peut lier le groupe « ${group.name} ».`,
+			403
+		);
+	}
+	if (!isSuperadmin(actor) && next.negate === true) {
+		throw new PolicyError(
+			'Action refusée : seul un super-administrateur peut inverser une liaison (negate).',
+			403
+		);
+	}
+	if (
+		!isSuperadmin(actor) &&
+		(change === 'remove' || next.enabled === false) &&
+		remainingBindings !== undefined &&
+		remainingBindings <= 1
+	) {
+		throw new PolicyError(
+			"Action refusée : retirer la dernière liaison ouvrirait l'application à tous les comptes.",
 			403
 		);
 	}

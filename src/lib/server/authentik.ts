@@ -442,9 +442,14 @@ export class AuthentikClient {
 	 * bascule sur `recovery/` et retourne le lien à copier.
 	 */
 	async triggerPasswordRecovery(
-		userPk: number
+		userPk: number,
+		options: { allowLink?: boolean } = {}
 	): Promise<{ mode: 'email' } | { mode: 'link'; link: string; fallbackReason?: string }> {
+		const allowLink = options.allowLink ?? true;
 		const emailStagePk = await this.resolveEmailStagePk();
+		if (!emailStagePk && !allowLink) {
+			throw new Error("Aucune étape e-mail configurée : récupération par e-mail impossible.");
+		}
 
 		if (emailStagePk) {
 			try {
@@ -457,8 +462,9 @@ export class AuthentikClient {
 				});
 				return { mode: 'email' };
 			} catch (err) {
-				// Repli automatique vers le lien de récupération manuel
+				// Repli vers le lien de récupération manuel (super-admins seulement)
 				const reason = err instanceof Error ? err.message : "Échec de l'envoi par e-mail";
+				if (!allowLink) throw new Error(`Échec de l'envoi par e-mail : ${reason}`);
 				const linkRes = await this.request<{ link: string }>(`/core/users/${userPk}/recovery/`, {
 					method: 'POST',
 					body: JSON.stringify({ token_duration: 'hours=24' })

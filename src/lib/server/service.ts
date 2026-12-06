@@ -24,7 +24,11 @@ import {
 	assertCanManageApplication,
 	assertCanManageUser,
 	assertCanModifyGroupMembership,
-	assertCanToggleUserActive
+	assertCanToggleUserActive,
+	assertCanTriggerRecovery,
+	assertCanCreateInvitation,
+	assertSafeLaunchUrl,
+	isSuperadmin
 } from './policy';
 
 export interface ServiceContext {
@@ -168,7 +172,7 @@ export async function triggerRecoveryForUser(
 	const targetLabel = `${target.name || target.username} (${target.username})`;
 
 	try {
-		assertCanManageUser(actor, target, config);
+		assertCanTriggerRecovery(actor, target, config);
 	} catch (err) {
 		recordAudit({
 			actor,
@@ -183,7 +187,8 @@ export async function triggerRecoveryForUser(
 	}
 
 	try {
-		const result = await client.triggerPasswordRecovery(userPk);
+		// Lien à copier réservé aux super-admins (audit E-16) : e-mail seulement sinon.
+		const result = await client.triggerPasswordRecovery(userPk, { allowLink: isSuperadmin(actor) });
 		// On n'enregistre JAMAIS le lien secret de récupération dans le journal d'audit
 		recordAudit({
 			actor,
@@ -423,6 +428,8 @@ export async function createInvitationWithQr(
 		);
 	}
 
+	assertCanCreateInvitation(actor, { singleUse: input.singleUse, preset: input.preset, expiresIso });
+
 	const name = generateInvitationName(category.slug);
 
 	try {
@@ -621,7 +628,10 @@ export async function updateApplicationSettings(
 		app,
 		'application.update',
 		{ changes },
-		() => assertCanManageApplication(actor, app),
+		() => {
+			assertCanManageApplication(actor, app);
+			assertSafeLaunchUrl((input as { meta_launch_url?: string | null }).meta_launch_url);
+		},
 		() => client.updateApplication(slug, input)
 	);
 }
@@ -682,12 +692,13 @@ export async function updateApplicationGroupBinding(
 	const app = await client.getApplication(slug);
 	const binding = await loadBindingForApp(client, app, bindingPk);
 	const group = await client.getGroup(binding.group ?? binding.group_obj!.pk);
+	const actives = (await client.listPolicyBindingsForTarget(app.pk, true)).filter((b) => b.enabled !== false).length;
 	return auditedAppAction(
 		actor,
 		app,
 		'application.update_binding',
 		{ groupName: group.name, patch },
-		() => assertCanChangeAppGroupBinding(actor, app, group, 'update', patch, config),
+		() => assertCanChangeAppGroupBinding(actor, app, group, 'update', patch, config, actives),
 		() => client.updatePolicyBinding(binding.pk, patch)
 	);
 }
@@ -702,12 +713,13 @@ export async function removeApplicationGroupBinding(
 	const app = await client.getApplication(slug);
 	const binding = await loadBindingForApp(client, app, bindingPk);
 	const group = await client.getGroup(binding.group ?? binding.group_obj!.pk);
+	const actives = (await client.listPolicyBindingsForTarget(app.pk, true)).filter((b) => b.enabled !== false).length;
 	await auditedAppAction(
 		actor,
 		app,
 		'application.unbind_group',
 		{ groupName: group.name },
-		() => assertCanChangeAppGroupBinding(actor, app, group, 'remove', {}, config),
+		() => assertCanChangeAppGroupBinding(actor, app, group, 'remove', {}, config, actives),
 		() => client.deletePolicyBinding(binding.pk)
 	);
 }

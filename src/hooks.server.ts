@@ -146,7 +146,31 @@ export const handle: Handle = async ({ event, resolve }) => {
 		);
 	}
 
+	// Protection CSRF (audit 2026-12, E-16) : toute requête qui modifie quelque
+	// chose doit venir de la console elle-même (Origin identique, ou
+	// Sec-Fetch-Site same-origin) et, si elle a un corps, être en JSON. Un
+	// POST sans Content-Type échappait à la vérification de SvelteKit, qui ne
+	// couvre que les formulaires.
+	const method = event.request.method.toUpperCase();
+	if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+		const origin = event.request.headers.get('origin');
+		const site = event.request.headers.get('sec-fetch-site');
+		const sameOrigin = origin ? origin === event.url.origin : site === 'same-origin';
+		if (!sameOrigin) {
+			return json({ error: 'Requête refusée : origine non autorisée.' }, { status: 403 });
+		}
+		const length = event.request.headers.get('content-length');
+		const hasBody = (length !== null && length !== '0') || event.request.headers.has('transfer-encoding');
+		const type = (event.request.headers.get('content-type') ?? '').toLowerCase();
+		if (hasBody && !type.startsWith('application/json')) {
+			return json({ error: 'Requête refusée : corps JSON attendu.' }, { status: 415 });
+		}
+	}
+
 	const response = await resolve(event);
+	response.headers.set('x-frame-options', 'DENY');
+	response.headers.set('x-content-type-options', 'nosniff');
+	response.headers.set('referrer-policy', 'same-origin');
 	// Ne jamais mettre en cache côté navigateur les réponses d'administration (droits recalculés à chaque requête)
 	if (!response.headers.has('cache-control')) {
 		response.headers.set('cache-control', 'no-store');

@@ -67,6 +67,8 @@ async function invokeThroughHook(
 		bodyStr = JSON.stringify(init.body);
 	}
 	const url = new URL(urlStr, 'https://console.minitel.minitel.dev');
+	// Le navigateur envoie Origin sur toute requête qui modifie (contrôle CSRF du hook).
+	if (!headers.has('origin') && (init.method ?? 'GET') !== 'GET') headers.set('origin', url.origin);
 	const request = new Request(url.toString(), {
 		method: init.method ?? 'GET',
 		headers,
@@ -357,21 +359,32 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 	});
 
 	it('envoie un e-mail de récupération puis bascule sur le lien manuel si l’étape e-mail échoue', async () => {
-		// Cas 1 : étape e-mail opérationnelle
+		// Cas 1 : étape e-mail opérationnelle (compte ordinaire : hugo.morel est passé
+		// dans admins-jeux au test précédent, donc refusé à un admin, audit E-16)
 		const emailRes = await invokeThroughHook(
-			'/api/users/5/recovery',
-			{ method: 'POST', headers: ADMIN_HEADERS, params: { id: '5' } },
+			'/api/users/4/recovery',
+			{ method: 'POST', headers: ADMIN_HEADERS, params: { id: '4' } },
 			(e) => userRecoveryPost(e as never)
 		);
 		expect(emailRes.status).toBe(200);
 		expect(await emailRes.json()).toEqual({ mode: 'email' });
 
-		// Cas 2 : l'API recovery_email renvoie une erreur -> repli sur recovery/
+		// Cas 2 : l'API recovery_email renvoie une erreur. Un admin MINITEL n'obtient
+		// PAS de lien à copier (audit E-16) : e-mail seulement.
 		fakeAuthentik.state.failRecoveryEmail = true;
 		getAuthentikClient().invalidateCache('all');
+		const refusedRes = await invokeThroughHook(
+			'/api/users/4/recovery',
+			{ method: 'POST', headers: ADMIN_HEADERS, params: { id: '4' } },
+			(e) => userRecoveryPost(e as never)
+		);
+		expect(refusedRes.status).not.toBe(200);
+		expect(JSON.stringify(await refusedRes.json())).not.toContain('itoken=');
+
+		// Cas 3 : un super-admin obtient le repli sur recovery/
 		const fallbackRes = await invokeThroughHook(
-			'/api/users/5/recovery',
-			{ method: 'POST', headers: ADMIN_HEADERS, params: { id: '5' } },
+			'/api/users/4/recovery',
+			{ method: 'POST', headers: SUPERADMIN_HEADERS, params: { id: '4' } },
 			(e) => userRecoveryPost(e as never)
 		);
 		expect(fallbackRes.status).toBe(200);
