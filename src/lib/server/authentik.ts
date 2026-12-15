@@ -137,7 +137,7 @@ export class AuthentikClient {
 			const detail =
 				typeof parsed === 'object' && parsed !== null && 'detail' in parsed
 					? String((parsed as { detail: unknown }).detail)
-					: typeof parsed === 'string' && parsed.trim()
+					: typeof parsed === 'string' && parsed.trim() && !/^\s*</.test(parsed)
 						? parsed.slice(0, 240)
 						: `Erreur Authentik HTTP ${response.status}`;
 			throw new AuthentikApiError(detail, response.status, parsed);
@@ -336,12 +336,22 @@ export class AuthentikClient {
 	}
 
 	async updatePolicyBinding(
-		pk: string,
+		binding: Pick<AuthentikPolicyBinding, 'pk' | 'target' | 'group' | 'user' | 'policy'>,
 		patch: { order?: number; negate?: boolean; enabled?: boolean }
 	): Promise<AuthentikPolicyBinding> {
+		// Authentik 2026.8 valide chaque PATCH comme une création : sans
+		// « target » et sans le groupe (ou l'utilisateur, ou la politique), son
+		// sérialiseur plante (500, page HTML). On renvoie donc ces champs tels
+		// qu'ils sont, avec la seule modification demandée.
+		const cible =
+			binding.group != null
+				? { group: binding.group }
+				: binding.user != null
+					? { user: binding.user }
+					: { policy: binding.policy };
 		const updated = await this.request<AuthentikPolicyBinding>(
-			`/policies/bindings/${encodeURIComponent(pk)}/`,
-			{ method: 'PATCH', body: JSON.stringify(patch) }
+			`/policies/bindings/${encodeURIComponent(binding.pk)}/`,
+			{ method: 'PATCH', body: JSON.stringify({ target: binding.target, ...cible, ...patch }) }
 		);
 		this.invalidateCache('apps');
 		return updated;

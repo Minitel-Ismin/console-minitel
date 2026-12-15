@@ -705,7 +705,7 @@ export async function updateApplicationGroupBinding(
 		'application.update_binding',
 		{ groupName: group.name, patch },
 		() => assertCanChangeAppGroupBinding(actor, app, group, 'update', patch, config, actives),
-		() => client.updatePolicyBinding(binding.pk, patch)
+		() => client.updatePolicyBinding(binding, patch)
 	);
 }
 
