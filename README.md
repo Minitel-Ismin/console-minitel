@@ -115,7 +115,8 @@ Si vous préférez le créer manuellement dans Authentik :
 5. **Variables d'environnement** (dans Coolify) :
    - `AUTHENTIK_URL=https://auth.minitel.dev` *(ou `http://10.163.0.10:9000` si le flux `isadora → sakura:9000` est ouvert dans `lib/flows.nix`, auquel cas définir aussi `AUTHENTIK_PUBLIC_URL=https://auth.minitel.dev`)*
    - `AUTHENTIK_TOKEN=<jeton secret>`
-   - `ORIGIN=https://console.minitel.minitel.dev`
+   - `ORIGIN=https://console.minitel.minitel.dev` (obligatoire en production)
+   - `PROXY_SECRET=<secret>` (obligatoire en production, 32 caractères au moins) : Caddy le pose dans l'en-tête `X-Minitel-Proxy` ; sans lui, les en-têtes `X-Authentik-*` ne sont pas crus (audit S-7). Même valeur que `proxy-secret/console` de `secrets/coeur.yaml` du dépôt d'infra.
    - `ADMIN_GROUP=MINITEL`
    - `SUPERADMIN_GROUP=admins-infra`
    - `GAMES_ADMIN_GROUP=admins-jeux`

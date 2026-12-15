@@ -196,6 +196,21 @@ export class AuthentikClient {
 		return this.setCached(key, cleaned);
 	}
 
+	/**
+	 * Groupes actuels d'un compte, lus sans cache (audit 2026-12 : un retrait
+	 * de MINITEL doit valoir tout de suite, sans attendre la fin de la session
+	 * de l'avant-poste). `null` si le compte est introuvable ou désactivé.
+	 */
+	async getLiveGroupNames(username: string): Promise<string[] | null> {
+		const page = await this.request<AuthentikPaginatedResponse<AuthentikUser>>('/core/users/', {}, {
+			username,
+			include_groups: true
+		});
+		const user = page.results.find((u) => u.username === username);
+		if (!user || !user.is_active) return null;
+		return (user.groups_obj ?? []).map((g) => g.name);
+	}
+
 	async getUser(pk: number): Promise<AuthentikUser> {
 		return this.request<AuthentikUser>(`/core/users/${pk}/`);
 	}

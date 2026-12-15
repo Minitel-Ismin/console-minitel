@@ -31,7 +31,11 @@ import {
 let fakeAuthentik: FakeAuthentikInstance;
 let tempDataDir: string;
 
+// Secret posé par Caddy (audit S-7) : chaque requête « légitime » le porte.
+const PROXY_SECRET = 'secret-de-test-du-proxy-0123456789abcdef';
+
 const ADMIN_HEADERS = {
+	'X-Minitel-Proxy': PROXY_SECRET,
 	'X-Authentik-Uid': 'uid-lucas-minitel',
 	'X-Authentik-Username': 'lucas.minitel',
 	'X-Authentik-Name': 'Lucas Bernard',
@@ -40,6 +44,7 @@ const ADMIN_HEADERS = {
 };
 
 const SUPERADMIN_HEADERS = {
+	'X-Minitel-Proxy': PROXY_SECRET,
 	'X-Authentik-Uid': 'uid-alice-infra',
 	'X-Authentik-Username': 'alice.infra',
 	'X-Authentik-Name': 'Alice Mercier',
@@ -48,6 +53,7 @@ const SUPERADMIN_HEADERS = {
 };
 
 const STUDENT_HEADERS = {
+	'X-Minitel-Proxy': PROXY_SECRET,
 	'X-Authentik-Uid': 'uid-camille-bda',
 	'X-Authentik-Username': 'camille.chateau',
 	'X-Authentik-Name': 'Camille Château',
@@ -103,6 +109,8 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 		process.env.GAMES_ADMIN_GROUP = 'admins-jeux';
 		process.env.DATA_DIR = tempDataDir;
 		process.env.CACHE_TTL_MS = '60000';
+		process.env.ORIGIN = 'https://console.minitel.minitel.dev';
+		process.env.PROXY_SECRET = PROXY_SECRET;
 		resetAuthentikClientForTests();
 	});
 
@@ -467,5 +475,72 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 		expect(Array.from(auditBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
 		const auditCsv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(auditBytes);
 		expect(auditCsv).toContain('alice.infra');
+	});
+
+	it('ignore les en-têtes X-Authentik-* sans le secret du proxy (S-7)', async () => {
+		const { 'X-Minitel-Proxy': _secret, ...sansSecret } = SUPERADMIN_HEADERS;
+		void _secret;
+		const res = await invokeThroughHook('/api/users', { headers: sansSecret }, (e) => usersGet(e as never));
+		expect(res.status).toBe(401);
+		const faux = await invokeThroughHook(
+			'/api/users',
+			{ headers: { ...sansSecret, 'X-Minitel-Proxy': 'mauvais-secret-mauvais-secret-mauvais' } },
+			(e) => usersGet(e as never)
+		);
+		expect(faux.status).toBe(401);
+	});
+
+	it('refuse une origine qui n’est pas ORIGIN', async () => {
+		const res = await invokeThroughHook(
+			'/api/invitations/cleanup',
+			{ method: 'POST', headers: { ...ADMIN_HEADERS, origin: 'https://pixelwar.bda.minitel.dev' } },
+			(e) => invitationsCleanupPost(e as never)
+		);
+		expect(res.status).toBe(403);
+	});
+
+	it('interdit à un admin MINITEL de supprimer une invitation à usages multiples', async () => {
+		const res = await invokeThroughHook(
+			'/api/invitations/inv-active-bda-0001',
+			{ method: 'DELETE', headers: ADMIN_HEADERS, params: { id: 'inv-active-bda-0001' } },
+			(e) => invitationDelete(e as never)
+		);
+		expect(res.status).toBe(403);
+		expect(fakeAuthentik.state.invitations.some((i) => i.pk === 'inv-active-bda-0001')).toBe(true);
+	});
+
+	it('refuse la suppression d’une invitation hors des flux MINITEL', async () => {
+		fakeAuthentik.state.invitations.push({
+			pk: 'inv-autre-flux',
+			name: 'autre',
+			expires: null,
+			single_use: true,
+			flow: 'flow-autre',
+			flow_obj: { pk: 'flow-autre', slug: 'default-enrollment-flow', name: 'autre' },
+			created_by: null
+		});
+		const res = await invokeThroughHook(
+			'/api/invitations/inv-autre-flux',
+			{ method: 'DELETE', headers: SUPERADMIN_HEADERS, params: { id: 'inv-autre-flux' } },
+			(e) => invitationDelete(e as never)
+		);
+		expect(res.status).toBe(403);
+	});
+
+	it('applique tout de suite le retrait du groupe MINITEL', async () => {
+		const lucas = fakeAuthentik.state.users.find((u) => u.username === 'lucas.minitel');
+		expect(lucas).toBeDefined();
+		const avant = lucas!.groups_obj;
+		lucas!.groups_obj = avant.filter((g) => g.name !== 'MINITEL');
+		try {
+			const res = await invokeThroughHook(
+				'/api/invitations/cleanup',
+				{ method: 'POST', headers: ADMIN_HEADERS },
+				(e) => invitationsCleanupPost(e as never)
+			);
+			expect(res.status).toBe(403);
+		} finally {
+			lucas!.groups_obj = avant;
+		}
 	});
 });

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { ActorRole, AuthActor } from '$lib/types';
 import type { AppConfig } from './config';
 
@@ -82,6 +83,15 @@ function buildDevFakeActor(
 	};
 }
 
+/** Compare le secret reçu de Caddy à celui attendu, en temps constant. */
+export function proxySecretMatches(received: string | null, expected: string | null): boolean {
+	if (!expected) return false;
+	if (!received) return false;
+	const a = Buffer.from(received, 'utf8');
+	const b = Buffer.from(expected, 'utf8');
+	return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /**
  * Authentifie et autorise une requête à partir des en-têtes `X-Authentik-*`
  * transmis par Caddy (forward_auth). Le rôle est recalculé à chaque requête.
@@ -92,6 +102,13 @@ export function resolveActorFromHeaders(
 	env: NodeJS.ProcessEnv = process.env
 ): AuthResolution {
 	const uid = headers.get('x-authentik-uid')?.trim() || '';
+
+	// Audit S-7 : quand un secret de proxy est configuré, les en-têtes
+	// X-Authentik-* ne valent que s'ils arrivent avec lui (posé par Caddy,
+	// jamais par le navigateur). Sans le bon secret, la requête est anonyme.
+	if (config.proxySecret && !proxySecretMatches(headers.get('x-minitel-proxy'), config.proxySecret)) {
+		return { status: 'unauthenticated', actor: null, rawGroups: [] };
+	}
 
 	if (!uid) {
 		// Si un en-tête X-Authentik-* (autre que uid) est présent, ne pas substituer DEV_FAKE_USER

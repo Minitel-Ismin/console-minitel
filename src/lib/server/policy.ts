@@ -1,4 +1,11 @@
-import type { AuthActor, AuthentikApplication, AuthentikGroup, AuthentikUser } from '$lib/types';
+import type {
+	AuthActor,
+	AuthentikApplication,
+	AuthentikGroup,
+	AuthentikInvitation,
+	AuthentikUser
+} from '$lib/types';
+import { INVITATION_FLOW_PREFIX } from '$lib/types';
 import { isInternalAuthentikGroup, isUserSuperuser } from '$lib/domain/access';
 import type { AppConfig } from './config';
 
@@ -237,6 +244,34 @@ export function assertCanCreateInvitation(
 	const max = Date.now() + 7 * 24 * 3600 * 1000 + 60_000;
 	if (new Date(input.expiresIso).getTime() > max) {
 		throw new PolicyError('Action refusée : une invitation expire au plus tard 7 jours après sa création.', 403);
+	}
+}
+
+/**
+ * Suppression d'une invitation (audit 2026-12) : seulement celles des flux
+ * d'inscription MINITEL ; un non super-admin ne touche qu'aux invitations à
+ * usage unique (celles qu'il peut créer), jamais aux invitations à usages
+ * multiples déjà envoyées, qui doivent continuer à marcher.
+ */
+export function assertCanDeleteInvitation(
+	actor: AuthActor,
+	invitation: Pick<AuthentikInvitation, 'single_use' | 'flow_obj'> | undefined
+): void {
+	if (!invitation) {
+		throw new PolicyError('Invitation introuvable.', 404);
+	}
+	const flowSlug = invitation.flow_obj?.slug ?? '';
+	if (!flowSlug.startsWith(INVITATION_FLOW_PREFIX)) {
+		throw new PolicyError(
+			"Action refusée : cette invitation n'appartient pas à un flux d'inscription MINITEL.",
+			403
+		);
+	}
+	if (!isSuperadmin(actor) && !invitation.single_use) {
+		throw new PolicyError(
+			'Action refusée : seul un super-administrateur peut supprimer une invitation à usages multiples.',
+			403
+		);
 	}
 }
 

@@ -15,6 +15,7 @@ import type {
 	AuthentikPolicyBinding,
 	AuthentikUser
 } from '$lib/types';
+import { INVITATION_FLOW_PREFIX } from '$lib/types';
 import { recordAudit } from './audit';
 import { getAuthentikClient, type AuthentikClient } from './authentik';
 import { getConfig, type AppConfig } from './config';
@@ -27,6 +28,7 @@ import {
 	assertCanToggleUserActive,
 	assertCanTriggerRecovery,
 	assertCanCreateInvitation,
+	assertCanDeleteInvitation,
 	assertSafeLaunchUrl,
 	isSuperadmin
 } from './policy';
@@ -493,8 +495,9 @@ export async function deleteInvitationById(
 	ctx?: ServiceContext
 ): Promise<void> {
 	const { client } = resolveCtx(ctx);
-	const invitations = await client.listInvitations();
+	const invitations = await client.listInvitations(true);
 	const found = invitations.find((i) => i.pk === invitationPk);
+	assertCanDeleteInvitation(actor, found);
 	const label = found ? found.name : invitationPk;
 
 	try {
@@ -528,7 +531,10 @@ export async function cleanupExpiredInvitations(
 ): Promise<{ deletedCount: number; deletedNames: string[] }> {
 	const { client } = resolveCtx(ctx);
 	const invitations = await client.listInvitations(true);
-	const expired = invitations.filter((inv) => isInvitationExpired(inv));
+	// Seulement les flux d'inscription MINITEL (audit 2026-12).
+	const expired = invitations.filter(
+		(inv) => isInvitationExpired(inv) && (inv.flow_obj?.slug ?? '').startsWith(INVITATION_FLOW_PREFIX)
+	);
 
 	if (expired.length === 0) {
 		return { deletedCount: 0, deletedNames: [] };

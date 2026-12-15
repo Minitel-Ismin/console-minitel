@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit';
-import { resolveActorFromHeaders } from '$lib/server/auth';
-import { getConfig } from '$lib/server/config';
+import { deriveActorRole, resolveActorFromHeaders } from '$lib/server/auth';
+import { getAuthentikClient } from '$lib/server/authentik';
+import { ConfigError, assertProductionConfig, getConfig } from '$lib/server/config';
 
 function renderAccessErrorHtml(status: 401 | 403, title: string, message: string): string {
 	const codeLabel = status === 401 ? '401 // AUTHENTIFICATION REQUISE' : '403 // ACCÈS REFUSÉ';
@@ -97,6 +98,15 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const config = getConfig();
+	try {
+		assertProductionConfig(config);
+	} catch (err) {
+		if (err instanceof ConfigError) {
+			console.error(`[console] ${err.message}`);
+			return json({ error: 'Console mal configurée (voir le journal du conteneur).' }, { status: 503 });
+		}
+		throw err;
+	}
 	const auth = resolveActorFromHeaders(event.request.headers, config);
 
 	event.locals.actor = auth.actor;
@@ -155,7 +165,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
 		const origin = event.request.headers.get('origin');
 		const site = event.request.headers.get('sec-fetch-site');
-		const sameOrigin = origin ? origin === event.url.origin : site === 'same-origin';
+		const expectedOrigin = config.origin ?? event.url.origin;
+		const sameOrigin = origin ? origin === expectedOrigin : site === 'same-origin';
 		if (!sameOrigin) {
 			return json({ error: 'Requête refusée : origine non autorisée.' }, { status: 403 });
 		}
@@ -164,6 +175,24 @@ export const handle: Handle = async ({ event, resolve }) => {
 		const type = (event.request.headers.get('content-type') ?? '').toLowerCase();
 		if (hasBody && !type.startsWith('application/json')) {
 			return json({ error: 'Requête refusée : corps JSON attendu.' }, { status: 415 });
+		}
+
+		// Révocation immédiate (audit 2026-12) : avant toute modification, le
+		// rôle est recalculé sur les groupes actuels du compte dans Authentik,
+		// et non sur ceux de la session de l'avant-poste.
+		const actor = event.locals.actor;
+		if (actor && !actor.isDevSimulated) {
+			let liveGroups: string[] | null;
+			try {
+				liveGroups = await getAuthentikClient().getLiveGroupNames(actor.username);
+			} catch {
+				return json({ error: 'Authentik injoignable : droits non vérifiables.' }, { status: 503 });
+			}
+			const liveRole = liveGroups ? deriveActorRole(liveGroups, config) : null;
+			if (!liveRole) {
+				return json({ error: 'Accès retiré : vos droits ont changé dans Authentik.' }, { status: 403 });
+			}
+			event.locals.actor = { ...actor, groups: liveGroups ?? [], role: liveRole };
 		}
 	}
 

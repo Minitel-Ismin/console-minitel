@@ -457,9 +457,10 @@ export async function startFakeAuthentikServer(
 		// GET /api/v3/core/users/
 		if (method === 'GET' && url.pathname === '/api/v3/core/users/') {
 			const typeFilter = url.searchParams.get('type');
-			const filtered = typeFilter
-				? state.users.filter((u) => u.type === typeFilter)
-				: state.users;
+			const usernameFilter = url.searchParams.get('username');
+			const filtered = state.users.filter(
+				(u) => (!typeFilter || u.type === typeFilter) && (!usernameFilter || u.username === usernameFilter)
+			);
 			return sendJson(res, 200, paginate(filtered, url, options.maxPageSize));
 		}
 
