@@ -16,6 +16,10 @@
 
 	let { open, name, categoryLabel, link, qrSvg, expires, singleUse, onClose }: Props = $props();
 
+	// Le SVG du QR code est affiché comme image (audit 2026-12) : plus
+	// d'insertion HTML brute, un SVG ne peut alors exécuter aucun script.
+	const qrSrc = $derived(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`);
+
 	let copied = $state(false);
 	let amphiMode = $state(false);
 
@@ -65,10 +69,7 @@
 				</span>
 			</div>
 			<div class="rounded-[8px] border-2 border-[#69ff0a] bg-white p-5 shadow-[0_0_40px_rgba(105,255,10,0.22)]">
-				<div class="h-72 w-72 sm:h-96 sm:w-96 [&>svg]:h-full [&>svg]:w-full">
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-					{@html qrSvg}
-				</div>
+				<img class="h-72 w-72 sm:h-96 sm:w-96" src={qrSrc} alt="QR code de l’invitation" />
 			</div>
 			<p class="mt-6 max-w-2xl break-all font-mono text-sm text-[#e7ebe4] sm:text-base">{link}</p>
 			<p class="mt-2 font-mono text-xs text-[#9ba597]">
@@ -134,10 +135,7 @@
 
 					<div class="flex justify-center">
 						<div class="rounded-[6px] border border-[#69ff0a]/40 bg-white p-3">
-							<div class="h-52 w-52 [&>svg]:h-full [&>svg]:w-full">
-								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-								{@html qrSvg}
-							</div>
+							<img class="h-52 w-52" src={qrSrc} alt="QR code de l’invitation" />
 						</div>
 					</div>
 
