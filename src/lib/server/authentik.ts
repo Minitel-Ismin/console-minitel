@@ -383,13 +383,23 @@ export class AuthentikClient {
 		applications: AuthentikApplication[],
 		forceRefresh = false
 	): Promise<Map<string, AuthentikPolicyBinding[]>> {
+		// Une seule liste de toutes les liaisons, rangée par application : une
+		// requête par application (28 en parallèle) faisait attendre Authentik
+		// jusqu'à 10 s, sans rien afficher (18/12/2026).
 		const map = new Map<string, AuthentikPolicyBinding[]>();
-		await Promise.all(
-			applications.map(async (app) => {
-				const bindings = await this.listPolicyBindingsForTarget(app.pk, forceRefresh);
-				map.set(app.pk, bindings);
-			})
+		const enCache = applications.map((app) =>
+			forceRefresh ? null : this.getCached<AuthentikPolicyBinding[]>(`bindings:${app.pk}`)
 		);
+		if (enCache.every((b) => b !== null)) {
+			applications.forEach((app, i) => map.set(app.pk, enCache[i]!));
+			return map;
+		}
+		for (const app of applications) map.set(app.pk, []);
+		const toutes = await this.fetchAllPages<AuthentikPolicyBinding>('/policies/bindings/');
+		for (const binding of toutes) {
+			map.get(binding.target)?.push(binding);
+		}
+		for (const [pk, bindings] of map) this.setCached(`bindings:${pk}`, bindings);
 		return map;
 	}
 
