@@ -3,7 +3,7 @@ import type { RequestHandler } from './$types';
 import { checkAuditDbHealth } from '$lib/server/audit';
 
 export const GET: RequestHandler = async () => {
-	const dbOk = checkAuditDbHealth();
+	const dbOk = await checkAuditDbHealth();
 	return json(
 		{
 			status: dbOk ? 'ok' : 'degraded',

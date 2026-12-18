@@ -3,7 +3,7 @@
 Outil d'administration quotidien de l'association **MINITEL** (réseau et services numériques des élèves de l'ISMIN, campus de Gardanne).  
 Elle remplace l'interface d'administration d'Authentik pour les opérations courantes : gestion des comptes élèves, des cotisants, des associations, des liens d'invitation (avec QR code projetable en amphithéâtre) et consultation des accès par application.
 
-> **Principe fondamental** : la console ne stocke **aucun compte**. Authentik (`https://auth.minitel.dev`) reste l'unique source de vérité via son API REST v3. La seule donnée stockée localement est le **journal d'audit** dans SQLite (`/data/console.db`).
+> **Principe fondamental** : la console ne stocke **aucun compte**. Authentik (`https://auth.minitel.dev`) reste l'unique source de vérité via son API REST v3. La seule donnée stockée est le **journal d'audit** : dans PostgreSQL en production (base `console` du PostgreSQL répliqué du cœur, partagée par les copies de Sakura et d'Odyssée, depuis le 18/12/2026), dans SQLite (`DATA_DIR/console.db`) sans `DATABASE_URL` (développement, tests).
 
 ---
 
@@ -120,6 +120,7 @@ Si vous préférez le créer manuellement dans Authentik :
    - `ADMIN_GROUP=MINITEL`
    - `SUPERADMIN_GROUP=admins-infra`
    - `GAMES_ADMIN_GROUP=admins-jeux`
+   - `DATABASE_URL_FILE=/run/minitel/database-url` : fichier contenant l'adresse PostgreSQL du journal (`postgres://console:…@10.250.0.10:5000/console`), rendu par sops sur l'hôte et monté en lecture seule ; ou `DATABASE_URL` directement. Sans l'une ni l'autre, journal dans SQLite (`DATA_DIR`).
    - `DATA_DIR=/data`
    - `TZ=Europe/Paris`
 6. **Healthcheck** : `/health` sur le port `3000` (seule route accessible sans authentification).
@@ -139,17 +140,17 @@ Ce dépôt ne touche pas aux serveurs. Avant la mise en service en production, i
 
 ---
 
-## Sauvegarde de `/data`
+## Sauvegarde du journal
 
-La base SQLite `/data/console.db` (en mode WAL) contient uniquement le journal d'audit.  
-Pour la sauvegarder proprement à chaud sans risque de corruption WAL :
+En production, le journal est dans la base `console` du PostgreSQL du cœur : son export (`pg_dump`) entre dans les sauvegardes de Sakura (`roles/core/coolify/postgres-applis.nix` du dépôt d'infra). La table se crée au premier accès (verrou consultatif : deux copies peuvent démarrer ensemble).
+
+Sans PostgreSQL (SQLite, `DATA_DIR/console.db` en mode WAL), copie cohérente à chaud :
 
 ```bash
-# Sur Isadora (exemple de copie cohérente SQLite avant inclusion dans restic)
-sqlite3 /srv/asso/minitel/console/console.db ".backup '/srv/asso/minitel/console/console-backup.db'"
+sqlite3 /data/console.db ".backup '/data/console-backup.db'"
 ```
 
-Ou intégrer `/srv/asso/minitel/console` dans la sauvegarde quotidienne d'Isadora après une commande `.backup` (ou `VACUUM INTO`).
+Tests du moteur PostgreSQL : `TEST_DATABASE_URL=postgres://…/base_jetable npm test` (la table `audit_logs` y est effacée).
 
 ---
 

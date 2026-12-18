@@ -13,7 +13,7 @@ export const load: PageServerLoad = async ({ url }) => {
 	const to = url.searchParams.get('to') ?? '';
 	const page = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
 
-	const data = queryAuditLogs({
+	const data = await queryAuditLogs({
 		actor,
 		action,
 		target,
@@ -25,7 +25,7 @@ export const load: PageServerLoad = async ({ url }) => {
 	});
 
 	const distinctActions = Array.from(
-		new Set([...Object.keys(AUDIT_ACTION_LABELS), ...listDistinctAuditActions()])
+		new Set([...Object.keys(AUDIT_ACTION_LABELS), ...(await listDistinctAuditActions())])
 	).sort();
 
 	return {

@@ -79,7 +79,7 @@ export async function updateUserAccount(
 			assertCanManageUser(actor, target, config);
 		}
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -139,7 +139,7 @@ export async function updateUserAccount(
 
 	try {
 		const updated = await client.updateUser(userPk, patch);
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -150,7 +150,7 @@ export async function updateUserAccount(
 		});
 		return updated;
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -176,7 +176,7 @@ export async function triggerRecoveryForUser(
 	try {
 		assertCanTriggerRecovery(actor, target, config);
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'user.recovery_email',
 			targetType: 'user',
@@ -192,7 +192,7 @@ export async function triggerRecoveryForUser(
 		// Lien à copier réservé aux super-admins (audit E-16) : e-mail seulement sinon.
 		const result = await client.triggerPasswordRecovery(userPk, { allowLink: isSuperadmin(actor) });
 		// On n'enregistre JAMAIS le lien secret de récupération dans le journal d'audit
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: result.mode === 'email' ? 'user.recovery_email' : 'user.recovery_link',
 			targetType: 'user',
@@ -206,7 +206,7 @@ export async function triggerRecoveryForUser(
 		});
 		return result;
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'user.recovery_email',
 			targetType: 'user',
@@ -234,7 +234,7 @@ export async function modifyGroupMembership(
 	try {
 		assertCanModifyGroupMembership(actor, target, group, operation, config);
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -254,7 +254,7 @@ export async function modifyGroupMembership(
 			await client.removeUserFromGroup(group.pk, target.pk);
 		}
 		const updatedUser = await client.getUser(target.pk);
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -265,7 +265,7 @@ export async function modifyGroupMembership(
 		});
 		return { user: updatedUser, groupName: group.name };
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action,
 			targetType: 'user',
@@ -322,7 +322,7 @@ export async function executeBulkAction(
 			}
 		}
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: actionName,
 			targetType: 'bulk',
@@ -353,7 +353,7 @@ export async function executeBulkAction(
 			}
 		}
 
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: actionName,
 			targetType: 'bulk',
@@ -371,7 +371,7 @@ export async function executeBulkAction(
 
 		return { processed: targets.length, groupName: group?.name };
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: actionName,
 			targetType: 'bulk',
@@ -453,7 +453,7 @@ export async function createInvitationWithQr(
 			}
 		});
 
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.create',
 			targetType: 'invitation',
@@ -475,7 +475,7 @@ export async function createInvitationWithQr(
 			categoryLabel: category.label
 		};
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.create',
 			targetType: 'invitation',
@@ -502,7 +502,7 @@ export async function deleteInvitationById(
 
 	try {
 		await client.deleteInvitation(invitationPk);
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.delete',
 			targetType: 'invitation',
@@ -512,7 +512,7 @@ export async function deleteInvitationById(
 			result: 'ok'
 		});
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.delete',
 			targetType: 'invitation',
@@ -546,7 +546,7 @@ export async function cleanupExpiredInvitations(
 			await client.deleteInvitation(inv.pk);
 			deletedNames.push(inv.name);
 		}
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.cleanup_expired',
 			targetType: 'invitation',
@@ -557,7 +557,7 @@ export async function cleanupExpiredInvitations(
 		});
 		return { deletedCount: deletedNames.length, deletedNames };
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			actor,
 			action: 'invitation.cleanup_expired',
 			targetType: 'invitation',
@@ -595,7 +595,7 @@ async function auditedAppAction<T>(
 	try {
 		check();
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			...base,
 			result: 'denied',
 			errorMessage: err instanceof Error ? err.message : 'Accès refusé'
@@ -604,10 +604,10 @@ async function auditedAppAction<T>(
 	}
 	try {
 		const result = await run();
-		recordAudit({ ...base, result: 'ok' });
+		await recordAudit({ ...base, result: 'ok' });
 		return result;
 	} catch (err) {
-		recordAudit({
+		await recordAudit({
 			...base,
 			result: 'error',
 			errorMessage: err instanceof Error ? err.message : 'Erreur Authentik'

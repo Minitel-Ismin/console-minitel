@@ -50,7 +50,7 @@ export const load: PageServerLoad = async () => {
 		.sort((a, b) => Date.parse(b.date_joined) - Date.parse(a.date_joined))
 		.slice(0, 10);
 
-	const recentAudit = listRecentAudit(10);
+	const recentAudit = await listRecentAudit(10);
 
 	const associations = associationGroups.map((g) => ({
 		pk: g.pk,

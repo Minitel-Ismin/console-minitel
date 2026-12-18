@@ -77,7 +77,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		config.superadminGroup
 	);
 
-	const auditHistory = listAuditForUser(user.pk, 50);
+	const auditHistory = await listAuditForUser(user.pk, 50);
 
 	return {
 		user,

@@ -8,7 +8,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const result =
 		resultParam === 'ok' || resultParam === 'error' || resultParam === 'denied' ? resultParam : '';
 
-	const rows = listAllAuditLogsForExport({
+	const rows = await listAllAuditLogsForExport({
 		actor: url.searchParams.get('actor') ?? undefined,
 		action: url.searchParams.get('action') ?? undefined,
 		target: url.searchParams.get('target') ?? undefined,

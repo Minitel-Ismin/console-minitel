@@ -28,7 +28,7 @@ src/
       auth.ts                  Lecture X-Authentik-*, déduction du rôle (admin / superadmin)
       policy.ts                Toutes les règles d'autorisation (§3) et l'anti-verrouillage
       authentik.ts             Client API REST v3 Authentik, pagination automatique, cache TTL 60 s
-      audit.ts                 Base SQLite locale (node:sqlite) du journal d'audit (/data/console.db)
+      audit.ts                 Journal d'audit : PostgreSQL (DATABASE_URL[_FILE]) ou SQLite local (DATA_DIR/console.db)
       validation.ts            Schémas Zod validant chaque entrée utilisateur côté serveur
       service.ts               Opérations d'écriture orchestrant policy -> Authentik -> invalidation cache -> audit
     components/                Composants Svelte 5 réutilisables (TerminalHeader, ConfirmModal, QrDisplayModal, GroupBadge, ToastHost)
@@ -42,7 +42,7 @@ src/
     invitations/               Création en 3 champs, QR code / mode amphi, nettoyage des expirées
     applications/              Accès par application (lecture seule)
     journal/                   Journal d'audit filtrable + export CSV
-    health/+server.ts          Healthcheck non authentifié (vérifie SQLite)
+    health/+server.ts          Healthcheck non authentifié (vérifie la base du journal)
     api/                       Routes JSON et exports CSV (toutes protégées par hooks.server.ts)
 tests/
   helpers/fake-authentik.ts    Serveur HTTP simulant l'API Authentik v3 avec pagination forcée

@@ -119,7 +119,7 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 	});
 
 	afterAll(async () => {
-		closeAuditDb();
+		await closeAuditDb();
 		await fakeAuthentik.close();
 		rmSync(tempDataDir, { recursive: true, force: true });
 	});
@@ -223,7 +223,7 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 		expect(recoverInfra.status).toBe(403);
 
 		// Vérifier que les tentatives refusées sont journalisées en "denied"
-		const deniedLogs = queryAuditLogs({ result: 'denied' });
+		const deniedLogs = await queryAuditLogs({ result: 'denied' });
 		expect(deniedLogs.total).toBeGreaterThanOrEqual(4);
 	});
 
@@ -323,7 +323,7 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 		expect(res.status).toBe(200);
 		expect(fakeAuthentik.state.users.find((u) => u.pk === 5)?.groups).toContain('grp-admins-jeux');
 
-		const logs = queryAuditLogs({ actor: 'alice.infra', action: 'group.add_user', result: 'ok' });
+		const logs = await queryAuditLogs({ actor: 'alice.infra', action: 'group.add_user', result: 'ok' });
 		expect(logs.total).toBeGreaterThanOrEqual(1);
 		expect(logs.items[0].details.groupName).toBe('admins-jeux');
 	});
@@ -401,7 +401,7 @@ describe('Intégration complète contre faux Authentik (pagination, règles §3,
 		expect(fallbackBody.link).toContain('https://auth.minitel.dev/if/flow/default-recovery-flow/?itoken=');
 
 		// Vérifier que le jeton secret n'est JAMAIS stocké dans le journal d'audit
-		const recLogs = queryAuditLogs({ action: 'user.recovery_link' });
+		const recLogs = await queryAuditLogs({ action: 'user.recovery_link' });
 		expect(recLogs.total).toBe(1);
 		expect(JSON.stringify(recLogs.items[0])).not.toContain('itoken=');
 	});
