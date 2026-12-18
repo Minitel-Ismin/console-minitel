@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import {
 		AppWindow,
 		Building2,
@@ -107,7 +107,17 @@
 	<title>Console MINITEL</title>
 </svelte:head>
 
-<div class="min-h-dvh bg-[#0f110f] text-[#e7ebe4]">
+<!-- Barre de chargement pendant une navigation : sans elle, un clic sur une
+     page lente (données d'Authentik) semblait sans effet (18/12/2026). -->
+{#if navigating.to}
+	<div
+		class="nav-progress fixed inset-x-0 top-0 z-50 h-0.5 bg-[#69ff0a]"
+		role="progressbar"
+		aria-label="Chargement de la page"
+	></div>
+{/if}
+
+<div class="min-h-dvh bg-[#0f110f] text-[#e7ebe4]" aria-busy={navigating.to ? 'true' : undefined}>
 	<!-- Barre supérieure mobile -->
 	<div
 		class="sticky top-0 z-30 flex items-center justify-between border-b border-[rgba(105,255,10,0.18)] bg-[#161916]/95 px-3.5 py-2.5 backdrop-blur md:hidden"
@@ -259,3 +269,25 @@
 
 	<ToastHost />
 </div>
+
+<style>
+	.nav-progress {
+		transform-origin: left;
+		animation: nav-progress 8s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+	}
+	@keyframes nav-progress {
+		from {
+			transform: scaleX(0.05);
+		}
+		to {
+			transform: scaleX(0.95);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.nav-progress {
+			animation: none;
+			transform: none;
+			opacity: 0.6;
+		}
+	}
+</style>
