@@ -34,7 +34,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const [groups, flows, applications] = await Promise.all([
 		client.listGroups(),
 		client.listInvitationFlows(),
-		client.listApplications()
+		client.listApplications(),
+		client.listAllBindings()
 	]);
 	const bindingsByAppPk = await client.listAllApplicationBindings(applications);
 	const groupsByPk = new Map(groups.map((g) => [g.pk, g]));

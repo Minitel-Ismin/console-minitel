@@ -27,6 +27,9 @@ export class AuthentikApiError extends Error {
 	}
 }
 
+/** Âge au-delà de la fraîcheur pendant lequel une liste reste servie (rafraîchie en fond). */
+const PERIME_MAX_MS = 15 * 60_000;
+
 interface CacheEntry<T> {
 	value: T;
 	expiresAt: number;
@@ -38,6 +41,10 @@ export class AuthentikClient {
 	private readonly emailStageConfig: string | null;
 	private readonly ttlMs: number;
 	private readonly cache = new Map<string, CacheEntry<unknown>>();
+	/** Rafraîchissements en cours, partagés entre appels simultanés. */
+	private readonly enCours = new Map<string, Promise<unknown>>();
+	/** Change à chaque invalidation : un rafraîchissement lancé avant ne s'enregistre pas. */
+	private generation = 0;
 	private readonly fetchImpl: typeof fetch;
 
 	constructor(config: AppConfig, fetchImpl: typeof fetch = fetch) {
@@ -65,7 +72,46 @@ export class AuthentikClient {
 		return value;
 	}
 
+	/**
+	 * Liste mise en cache, servie même périmée (15 min au plus) pendant qu'un
+	 * rafraîchissement se fait en arrière-plan : un clic ne doit pas attendre
+	 * Authentik (jusqu'à 7 s à froid pour la page Applications, 18/12/2026).
+	 * Une modification faite par la console vide le cache (invalidateCache) :
+	 * l'appel suivant attend alors des données neuves.
+	 */
+	private async memo<T>(key: string, forceRefresh: boolean, loader: () => Promise<T>): Promise<T> {
+		if (this.ttlMs <= 0) return loader();
+		const entry = this.cache.get(key) as CacheEntry<T> | undefined;
+		const now = Date.now();
+		if (!forceRefresh && entry) {
+			if (now <= entry.expiresAt) return entry.value;
+			if (now <= entry.expiresAt + PERIME_MAX_MS) {
+				void this.rafraichir(key, loader).catch(() => {});
+				return entry.value;
+			}
+		}
+		return this.rafraichir(key, loader);
+	}
+
+	private rafraichir<T>(key: string, loader: () => Promise<T>): Promise<T> {
+		const existant = this.enCours.get(key) as Promise<T> | undefined;
+		if (existant) return existant;
+		const gen = this.generation;
+		const p = loader()
+			.then((value) => {
+				if (gen === this.generation) this.setCached(key, value);
+				return value;
+			})
+			.finally(() => {
+				if (this.enCours.get(key) === p) this.enCours.delete(key);
+			});
+		this.enCours.set(key, p);
+		return p;
+	}
+
 	invalidateCache(scope: 'users' | 'groups' | 'invitations' | 'apps' | 'all' = 'all'): void {
+		this.generation++;
+		this.enCours.clear();
 		if (scope === 'all') {
 			this.cache.clear();
 			return;
@@ -177,23 +223,15 @@ export class AuthentikClient {
 	}
 
 	async listInternalUsers(forceRefresh = false): Promise<AuthentikUser[]> {
-		const key = 'users:internal';
-		if (!forceRefresh) {
-			const cached = this.getCached<AuthentikUser[]>(key);
-			if (cached) return cached;
-		}
-
+		return this.memo('users:internal', forceRefresh, async () => {
 		const users = await this.fetchAllPages<AuthentikUser>('/core/users/', {
 			type: 'internal',
 			include_groups: true
 		});
 
 		// Filtre défensif : exclure AnonymousUser et tout compte non-internal
-		const cleaned = users.filter(
-			(u) => u.type === 'internal' && u.username !== 'AnonymousUser'
-		);
-
-		return this.setCached(key, cleaned);
+		return users.filter((u) => u.type === 'internal' && u.username !== 'AnonymousUser');
+		});
 	}
 
 	/**
@@ -232,16 +270,9 @@ export class AuthentikClient {
 	}
 
 	async listGroups(forceRefresh = false): Promise<AuthentikGroup[]> {
-		const key = 'groups:all';
-		if (!forceRefresh) {
-			const cached = this.getCached<AuthentikGroup[]>(key);
-			if (cached) return cached;
-		}
-
-		const groups = await this.fetchAllPages<AuthentikGroup>('/core/groups/', {
-			include_users: false
-		});
-		return this.setCached(key, groups);
+		return this.memo('groups:all', forceRefresh, () =>
+			this.fetchAllPages<AuthentikGroup>('/core/groups/', { include_users: false })
+		);
 	}
 
 	async getGroup(groupPk: string): Promise<AuthentikGroup> {
@@ -268,11 +299,10 @@ export class AuthentikClient {
 	}
 
 	async listApplications(forceRefresh = false): Promise<AuthentikApplication[]> {
-		const key = 'apps:all';
-		if (!forceRefresh) {
-			const cached = this.getCached<AuthentikApplication[]>(key);
-			if (cached) return cached;
-		}
+		return this.memo('apps:all', forceRefresh, () => this.chargerApplications());
+	}
+
+	private async chargerApplications(): Promise<AuthentikApplication[]> {
 		// L'API ne liste que les applications que le compte appelant a le droit
 		// d'ouvrir, et jamais celles masquées du portail (sauf pour un
 		// super-utilisateur, ce que le compte de service n'est pas). On complète
@@ -296,8 +326,7 @@ export class AuthentikClient {
 		const extras = await Promise.all(
 			extraSlugs.map((slug) => this.getApplication(slug).catch(() => null))
 		);
-		const apps = [...visible, ...extras.filter((a): a is AuthentikApplication => a !== null)];
-		return this.setCached(key, apps);
+		return [...visible, ...extras.filter((a): a is AuthentikApplication => a !== null)];
 	}
 
 	async getApplication(slug: string): Promise<AuthentikApplication> {
@@ -368,38 +397,34 @@ export class AuthentikClient {
 		targetPk: string,
 		forceRefresh = false
 	): Promise<AuthentikPolicyBinding[]> {
-		const key = `bindings:${targetPk}`;
 		if (!forceRefresh) {
-			const cached = this.getCached<AuthentikPolicyBinding[]>(key);
-			if (cached) return cached;
+			const toutes = this.getCached<AuthentikPolicyBinding[]>('bindings:all');
+			if (toutes) return toutes.filter((b) => b.target === targetPk);
 		}
-		const bindings = await this.fetchAllPages<AuthentikPolicyBinding>('/policies/bindings/', {
-			target: targetPk
-		});
-		return this.setCached(key, bindings);
+		return this.fetchAllPages<AuthentikPolicyBinding>('/policies/bindings/', { target: targetPk });
+	}
+
+	/**
+	 * Toutes les liaisons de politiques, en une liste (139 au 18/12/2026) : une
+	 * requête par application (28 en parallèle) faisait attendre Authentik
+	 * jusqu'à 10 s. Ne dépend pas de la liste des applications : la page peut
+	 * la demander en même temps.
+	 */
+	async listAllBindings(forceRefresh = false): Promise<AuthentikPolicyBinding[]> {
+		return this.memo('bindings:all', forceRefresh, () =>
+			this.fetchAllPages<AuthentikPolicyBinding>('/policies/bindings/')
+		);
 	}
 
 	async listAllApplicationBindings(
 		applications: AuthentikApplication[],
 		forceRefresh = false
 	): Promise<Map<string, AuthentikPolicyBinding[]>> {
-		// Une seule liste de toutes les liaisons, rangée par application : une
-		// requête par application (28 en parallèle) faisait attendre Authentik
-		// jusqu'à 10 s, sans rien afficher (18/12/2026).
 		const map = new Map<string, AuthentikPolicyBinding[]>();
-		const enCache = applications.map((app) =>
-			forceRefresh ? null : this.getCached<AuthentikPolicyBinding[]>(`bindings:${app.pk}`)
-		);
-		if (enCache.every((b) => b !== null)) {
-			applications.forEach((app, i) => map.set(app.pk, enCache[i]!));
-			return map;
-		}
 		for (const app of applications) map.set(app.pk, []);
-		const toutes = await this.fetchAllPages<AuthentikPolicyBinding>('/policies/bindings/');
-		for (const binding of toutes) {
+		for (const binding of await this.listAllBindings(forceRefresh)) {
 			map.get(binding.target)?.push(binding);
 		}
-		for (const [pk, bindings] of map) this.setCached(`bindings:${pk}`, bindings);
 		return map;
 	}
 

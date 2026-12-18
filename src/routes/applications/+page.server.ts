@@ -8,10 +8,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const config = getConfig();
 	const client = getAuthentikClient();
 
+	// Liaisons demandées en même temps que le reste (elles n'en dépendent pas).
 	const [applications, groups, users] = await Promise.all([
 		client.listApplications(),
 		client.listGroups(),
-		client.listInternalUsers()
+		client.listInternalUsers(),
+		client.listAllBindings()
 	]);
 
 	const bindingsByAppPk = await client.listAllApplicationBindings(applications);
