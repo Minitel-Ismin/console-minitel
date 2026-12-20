@@ -128,6 +128,8 @@ export function getGroupChipStyle(groupName: string): GroupChipStyle {
 }
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
+	'depannage.restart': 'Redémarrage de service (Dépannage)',
+	'application.protect_coolify': 'Protection d’une appli de Coolify',
 	'user.update': 'Modification de fiche',
 	'user.deactivate': 'Désactivation de compte',
 	'user.reactivate': 'Réactivation de compte',

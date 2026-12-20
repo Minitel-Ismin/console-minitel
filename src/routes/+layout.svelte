@@ -11,7 +11,8 @@
 		ScrollText,
 		Shield,
 		Terminal,
-		Users
+		Users,
+		Wrench
 	} from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import ToastHost from '$lib/components/ToastHost.svelte';
@@ -25,8 +26,11 @@
 		{ href: '/associations', label: 'Associations', shortLabel: 'Assos', icon: Building2, shortcut: 'g a' },
 		{ href: '/invitations', label: 'Invitations', shortLabel: 'Invits', icon: MailPlus, shortcut: 'g i' },
 		{ href: '/applications', label: 'Applications', shortLabel: 'Applis', icon: AppWindow, shortcut: 'g p' },
-		{ href: '/journal', label: 'Journal', shortLabel: 'Journal', icon: ScrollText, shortcut: 'g j' }
+		{ href: '/journal', label: 'Journal', shortLabel: 'Journal', icon: ScrollText, shortcut: 'g j' },
+		{ href: '/depannage', label: 'Dépannage', shortLabel: 'Dépann.', icon: Wrench, shortcut: 'g r', superadmin: true }
 	];
+	// Dépannage : réservé aux super-administrateurs (admins-infra).
+	const visibleNav = $derived(navItems.filter((i) => !i.superadmin || data.actor?.role === 'superadmin'));
 
 	function isActive(href: string): boolean {
 		const pathname = page.url.pathname;
@@ -169,7 +173,7 @@
 		</div>
 
 		<nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Sections">
-			{#each navItems as item (item.href)}
+			{#each visibleNav as item (item.href)}
 				{@const active = isActive(item.href)}
 				<a
 					href={item.href}
@@ -252,7 +256,7 @@
 		class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-[rgba(105,255,10,0.2)] bg-[#161916]/95 backdrop-blur md:hidden"
 		aria-label="Navigation mobile"
 	>
-		{#each navItems as item (item.href)}
+		{#each visibleNav as item (item.href)}
 			{@const active = isActive(item.href)}
 			<a
 				href={item.href}
