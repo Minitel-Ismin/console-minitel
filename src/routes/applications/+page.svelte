@@ -39,6 +39,24 @@
 	let newNegate = $state(false);
 	let pendingRemoval = $state<{ slug: string; binding: ApplicationGroupBinding } | null>(null);
 
+	// Protéger une appli de Coolify (<appli>.<asso>.minitel.dev) par Authentik.
+	let protectHost = $state('');
+	let protectGroups = $state<string[]>([]);
+
+	async function protectApp(e: SubmitEvent) {
+		e.preventDefault();
+		const ok = await call(
+			'/api/coolify-protection',
+			'POST',
+			{ host: protectHost, groupPks: protectGroups },
+			'Appli protégée : Authentik la garde d’ici une minute'
+		);
+		if (ok) {
+			protectHost = '';
+			protectGroups = [];
+		}
+	}
+
 	function toggleApp(pk: string) {
 		expandedApps[pk] = !expandedApps[pk];
 	}
@@ -151,6 +169,42 @@
 		Les réglages faits ici s’appliquent tout de suite dans Authentik et priment sur les valeurs de départ des blueprints (<code class="font-mono text-[#e7ebe4]">Nix_OS_Serv_Config</code>). Pour donner accès à une seule personne, ajoutez-la plutôt au groupe concerné depuis sa fiche ou la page Associations. Console et Coolify ne se règlent que par un super-administrateur.
 	</p>
 </div>
+
+<section class="terminal-window p-4" aria-label="Protéger une appli de Coolify">
+	<form class="space-y-3" onsubmit={protectApp}>
+		<span class="prompt-label block">Protéger une appli de Coolify</span>
+		<p class="text-xs text-[#9ba597]">
+			Une appli déployée dans Coolify avec le domaine <code class="font-mono text-[#e7ebe4]">http://&lt;appli&gt;.&lt;asso&gt;.minitel.dev</code> est publique. Pour la réserver à des groupes, indiquez son adresse et les groupes autorisés : l’accès passe par Authentik dans la minute. À faire <strong>avant</strong> de lui donner son domaine dans Coolify si elle ne doit jamais être publique.
+		</p>
+		<label class="block text-xs text-[#9ba597]">
+			Adresse
+			<input
+				class="mt-1 w-full rounded-[4px] border border-[rgba(231,235,228,0.18)] bg-[#0f110f] px-2 py-1.5 font-mono text-sm text-[#e7ebe4]"
+				placeholder="monappli.bda.minitel.dev"
+				bind:value={protectHost}
+				required
+			/>
+		</label>
+		<fieldset class="text-xs text-[#9ba597]">
+			<legend>Groupes autorisés</legend>
+			<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+				{#each data.bindableGroups.filter((g) => g.allowed) as g (g.pk)}
+					<label class="inline-flex items-center gap-1.5 font-mono text-[#e7ebe4]">
+						<input type="checkbox" value={g.pk} bind:group={protectGroups} />
+						{g.name}
+					</label>
+				{/each}
+			</div>
+		</fieldset>
+		<button
+			type="submit"
+			class="inline-flex items-center gap-1 rounded-[4px] border border-[#69ff0a] px-3 py-1.5 font-mono text-xs text-[#69ff0a] hover:bg-[#69ff0a] hover:text-[#0f110f] disabled:opacity-50"
+			disabled={busy || !protectHost || protectGroups.length === 0}
+		>
+			<Lock class="h-3.5 w-3.5" /> Protéger
+		</button>
+	</form>
+</section>
 
 {#if data.summaries.length === 0}
 	<div class="terminal-window p-8 text-center text-sm text-[#9ba597]">

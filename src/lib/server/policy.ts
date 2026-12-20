@@ -178,7 +178,16 @@ export const ADMIN_MANAGEABLE_APP_SLUGS = [
 	'shlink'
 ] as const;
 
+/**
+ * Applis déployées par MINITEL dans Coolify et protégées depuis la console
+ * (slug coolify-<appli>-<asso>, 20/12/2026) : réglables par les admins, qui
+ * déploient déjà ces applis. Le panneau Coolify lui-même (slug « coolify »)
+ * reste réservé aux super-administrateurs.
+ */
+export const COOLIFY_APP_SLUG = /^coolify-[a-z0-9-]+-[a-z0-9]+$/;
+
 export function isProtectedApplication(app: Pick<AuthentikApplication, 'slug'>): boolean {
+	if (COOLIFY_APP_SLUG.test(app.slug)) return false;
 	return !(ADMIN_MANAGEABLE_APP_SLUGS as readonly string[]).includes(app.slug);
 }
 

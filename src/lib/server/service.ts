@@ -729,3 +729,123 @@ export async function removeApplicationGroupBinding(
 		() => client.deletePolicyBinding(binding.pk)
 	);
 }
+
+// ---------------------------------------------------------------------------
+// Applis de Coolify : protection par Authentik (20/12/2026)
+// ---------------------------------------------------------------------------
+
+/** Domaine des applis : celui d'Authentik sans « auth. » (minitel.dev). */
+export function coolifyAppDomain(config: Pick<AppConfig, 'authentikUrl'>): string {
+	return new URL(config.authentikUrl).hostname.replace(/^auth\./, '');
+}
+
+/**
+ * Nom complet d'une appli de Coolify servie par le vhost générique de Caddy :
+ * <appli>.<asso>.<domaine>, en minuscules. `null` si le nom n'a pas cette forme.
+ */
+export function parseCoolifyAppHost(
+	raw: string,
+	domain: string
+): { host: string; appli: string; asso: string } | null {
+	const host = raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+	const suffixe = `.${domain}`;
+	if (!host.endsWith(suffixe)) return null;
+	const m = /^([a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?)\.([a-z0-9]{2,20})$/.exec(host.slice(0, -suffixe.length));
+	if (!m) return null;
+	return { host, appli: m[1], asso: m[2] };
+}
+
+/**
+ * Protège par Authentik une appli de Coolify (<appli>.<asso>.<domaine>) :
+ * fournisseur Proxy (forward_auth), application, groupes autorisés, puis
+ * avant-poste intégré. Caddy applique forward_auth à ce nom dans la minute
+ * (liste relue depuis Authentik, roles/core/coolify/proxy.nix).
+ *
+ * Ordre voulu : tant que le fournisseur n'est pas dans l'avant-poste, Caddy
+ * refuse l'accès (jamais ouvert à tous) ; les groupes sont liés avant.
+ */
+export async function protectCoolifyApp(
+	actor: AuthActor,
+	input: { host: string; groupPks: string[] },
+	ctx?: ServiceContext
+): Promise<AuthentikApplication> {
+	const { client, config } = resolveCtx(ctx);
+	const domain = coolifyAppDomain(config);
+	const parsed = parseCoolifyAppHost(input.host, domain);
+	const label = parsed?.host ?? input.host;
+	const base = {
+		actor,
+		action: 'application.protect_coolify',
+		targetType: 'application',
+		targetId: parsed ? `coolify-${parsed.appli}-${parsed.asso}` : label,
+		targetLabel: label,
+		details: { host: label, groupPks: input.groupPks } as Record<string, unknown>
+	};
+	const refuser = async (message: string, status = 400): Promise<never> => {
+		await recordAudit({ ...base, result: 'denied', errorMessage: message });
+		throw new PolicyError(message, status);
+	};
+
+	if (!parsed) {
+		return refuser(`Nom invalide : attendu <appli>.<asso>.${domain} (minuscules, chiffres, tirets).`);
+	}
+	if (input.groupPks.length === 0) {
+		return refuser('Choisissez au moins un groupe autorisé.');
+	}
+	const groups = await Promise.all(input.groupPks.map((pk) => client.getGroup(pk)));
+	const existants = await client.listProxyExternalHosts();
+	if (existants.some((h) => h.replace(/^https?:\/\//, '') === parsed.host)) {
+		return refuser(`« ${parsed.host} » est déjà protégé par Authentik.`, 409);
+	}
+	const slug = `coolify-${parsed.appli}-${parsed.asso}`;
+	const app = { pk: '', slug, name: `${parsed.appli} (${parsed.asso})` } as AuthentikApplication;
+	try {
+		assertCanManageApplication(actor, app);
+		for (const g of groups) {
+			assertCanChangeAppGroupBinding(actor, app, g, 'add', { negate: false, enabled: true }, config);
+		}
+	} catch (err) {
+		return refuser(err instanceof Error ? err.message : 'Accès refusé', 403);
+	}
+
+	try {
+		const [authorization, invalidation] = await Promise.all([
+			client.getFlowPkBySlug('default-provider-authorization-implicit-consent'),
+			client.getFlowPkBySlug('default-provider-invalidation-flow')
+		]);
+		const provider = await client.createProxyProvider({
+			name: `Coolify ${parsed.host}`,
+			external_host: `https://${parsed.host}`,
+			authorization_flow: authorization,
+			invalidation_flow: invalidation
+		});
+		const created = await client.createApplication({
+			name: app.name,
+			slug,
+			provider: provider.pk,
+			group: 'Applis Coolify',
+			meta_launch_url: `https://${parsed.host}/`,
+			open_in_new_tab: true,
+			policy_engine_mode: 'any'
+		});
+		let order = 10;
+		for (const g of groups) {
+			await client.createGroupBinding({ target: created.pk, group: g.pk, order, negate: false, enabled: true });
+			order += 10;
+		}
+		await client.addProviderToEmbeddedOutpost(provider.pk);
+		await recordAudit({
+			...base,
+			result: 'ok',
+			details: { ...base.details, groups: groups.map((g) => g.name), providerPk: provider.pk }
+		});
+		return created;
+	} catch (err) {
+		await recordAudit({
+			...base,
+			result: 'error',
+			errorMessage: err instanceof Error ? err.message : 'Erreur Authentik'
+		});
+		throw err;
+	}
+}

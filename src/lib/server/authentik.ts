@@ -475,6 +475,64 @@ export class AuthentikClient {
 		this.invalidateCache('invitations');
 	}
 
+	/** Adresses externes des fournisseurs Proxy (forward_auth), en minuscules. */
+	async listProxyExternalHosts(): Promise<string[]> {
+		const providers = await this.fetchAllPages<{ pk: number; external_host: string }>('/providers/proxy/');
+		return providers.map((p) => p.external_host.trim().toLowerCase().replace(/\/+$/, ''));
+	}
+
+	async getFlowPkBySlug(slug: string): Promise<string> {
+		const page = await this.request<AuthentikPaginatedResponse<AuthentikFlow>>('/flows/instances/', {}, { slug });
+		const flow = page.results.find((f) => f.slug === slug);
+		if (!flow) throw new AuthentikApiError(`Flux Authentik « ${slug} » introuvable.`, 500);
+		return flow.pk;
+	}
+
+	async createProxyProvider(input: {
+		name: string;
+		external_host: string;
+		authorization_flow: string;
+		invalidation_flow: string;
+	}): Promise<{ pk: number }> {
+		return this.request<{ pk: number }>('/providers/proxy/', {
+			method: 'POST',
+			body: JSON.stringify({ ...input, mode: 'forward_single' })
+		});
+	}
+
+	async createApplication(input: {
+		name: string;
+		slug: string;
+		provider: number;
+		group: string;
+		meta_launch_url: string;
+		open_in_new_tab: boolean;
+		policy_engine_mode: 'any' | 'all';
+	}): Promise<AuthentikApplication> {
+		const created = await this.request<AuthentikApplication>('/core/applications/', {
+			method: 'POST',
+			body: JSON.stringify(input)
+		});
+		this.invalidateCache('apps');
+		return created;
+	}
+
+	/** Ajoute un fournisseur à l'avant-poste intégré (celui qui sert forward_auth). */
+	async addProviderToEmbeddedOutpost(providerPk: number): Promise<void> {
+		const page = await this.request<AuthentikPaginatedResponse<{ pk: string; managed: string | null; providers: number[] }>>(
+			'/outposts/instances/',
+			{},
+			{ managed__iexact: 'goauthentik.io/outposts/embedded' }
+		);
+		const embedded = page.results.find((o) => o.managed === 'goauthentik.io/outposts/embedded');
+		if (!embedded) throw new AuthentikApiError('Avant-poste intégré d’Authentik introuvable.', 500);
+		if (embedded.providers.includes(providerPk)) return;
+		await this.request<void>(`/outposts/instances/${encodeURIComponent(embedded.pk)}/`, {
+			method: 'PATCH',
+			body: JSON.stringify({ providers: [...embedded.providers, providerPk] })
+		});
+	}
+
 	async resolveEmailStagePk(): Promise<string | null> {
 		if (this.emailStageConfig) {
 			return this.emailStageConfig;

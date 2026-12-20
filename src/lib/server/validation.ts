@@ -108,3 +108,11 @@ export function isValidAppSlug(raw: string): boolean {
 export function isValidBindingPk(raw: string): boolean {
 	return /^[0-9a-f-]{32,36}$/i.test(raw);
 }
+
+export const coolifyProtectSchema = z.object({
+	host: z.string().trim().min(3, 'Indiquez l’adresse de l’appli.').max(120),
+	groupPks: z
+		.array(z.string().trim().min(1).max(64))
+		.min(1, 'Choisissez au moins un groupe autorisé.')
+		.max(20)
+});

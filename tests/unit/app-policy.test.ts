@@ -70,3 +70,12 @@ describe('réglages des applications', () => {
 		expect(applicationPatchSchema.safeParse({}).success).toBe(false);
 	});
 });
+
+import { isProtectedApplication as estReservee } from '../../src/lib/server/policy';
+
+describe('Applis de Coolify protégées depuis la console', () => {
+	it('réglables par les admins, sauf le panneau Coolify lui-même', () => {
+		expect(estReservee({ slug: 'coolify-paperless-bda' })).toBe(false);
+		expect(estReservee({ slug: 'coolify' })).toBe(true);
+	});
+});
