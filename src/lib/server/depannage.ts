@@ -29,7 +29,7 @@ export class DepannageError extends Error {
 }
 
 function reglages(env: NodeJS.ProcessEnv = process.env): { url: string; jeton: string | null } {
-	const url = (env.DEPANNAGE_URL || 'http://10.250.0.10:5061').replace(/\/+$/, '');
+	const url = (env.DEPANNAGE_URL || 'http://10.250.0.10:5070').replace(/\/+$/, '');
 	const fichier = env.DEPANNAGE_TOKEN_FILE || '/run/minitel/depannage-token';
 	try {
 		return { url, jeton: readFileSync(fichier, 'utf8').trim() || null };
